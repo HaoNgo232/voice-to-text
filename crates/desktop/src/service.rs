@@ -515,7 +515,7 @@ impl DesktopService {
                 }
             })
             .collect();
-        items.sort_by(|a, b| b.timestamp_epoch_ms.cmp(&a.timestamp_epoch_ms));
+        items.sort_by_key(|a| std::cmp::Reverse(a.timestamp_epoch_ms));
         items
     }
 
