@@ -46,12 +46,22 @@ impl TranscriptionHistoryStore {
     pub fn new(history_file: impl Into<PathBuf>) -> Result<Self, StorageError> {
         let history_file = history_file.into();
         let records = if history_file.exists() {
-            let data = fs::read_to_string(&history_file)?;
-            if data.trim().is_empty() {
+            let bytes = fs::read(&history_file)?;
+            if bytes.is_empty() {
                 Vec::new()
             } else {
-                serde_json::from_str(&data)
-                    .map_err(|e| StorageError::Serialization(e.to_string()))?
+                let data = String::from_utf8_lossy(&bytes);
+                match serde_json::from_str::<Vec<TranscriptRecord>>(&data) {
+                    Ok(records) => records,
+                    Err(e) => {
+                        tracing::warn!(
+                            "Failed to parse history store {:?}: {}. Starting with empty records.",
+                            history_file,
+                            e
+                        );
+                        Vec::new()
+                    }
+                }
             }
         } else {
             Vec::new()
