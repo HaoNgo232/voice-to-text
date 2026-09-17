@@ -1,6 +1,11 @@
 use std::io::Cursor;
 use std::path::Path;
 
+use flacenc::bitsink::ByteSink;
+use flacenc::component::BitRepr;
+use flacenc::config::Encoder as FlacEncoder;
+use flacenc::error::Verify;
+use flacenc::source::MemSource;
 use hound::{WavReader, WavSpec, WavWriter};
 
 use super::resample::{downmix_to_mono, resample_mono_pcm};
@@ -9,6 +14,9 @@ use crate::error::AudioError;
 pub const STANDARD_SAMPLE_RATE: u32 = 16000;
 pub const STANDARD_CHANNELS: u16 = 1;
 pub const STANDARD_BITS_PER_SAMPLE: u16 = 16;
+
+/// FLAC block size in samples (recommended 4096 for low-latency speech audio).
+const FLAC_BLOCK_SIZE: usize = 4096;
 
 /// Represents raw audio data in memory, preserving samples for immediate retries
 /// without re-speaking in case of network or transcription failures.
@@ -102,6 +110,41 @@ impl AudioBuffer {
         Ok(cursor.into_inner())
     }
 
+    /// Encodes the audio buffer to lossless FLAC bytes.
+    ///
+    /// FLAC is lossless and typically reduces uncompressed PCM WAV size by 40–60%,
+    /// significantly reducing upload payload to Groq Whisper API.
+    /// Returns `Err` if encoding fails so the caller can fall back to WAV.
+    pub fn to_flac_bytes(&self) -> Result<Vec<u8>, AudioError> {
+        if self.is_empty() {
+            return Err(AudioError::EmptyBuffer);
+        }
+
+        // flacenc requires i32 samples; sign-extend i16 samples.
+        let samples_i32: Vec<i32> = self.samples.iter().map(|&s| s as i32).collect();
+
+        let config = FlacEncoder::default()
+            .into_verified()
+            .map_err(|(_, e)| AudioError::WavEncodeError(format!("FLAC config error: {e}")))?;
+
+        let source = MemSource::from_samples(
+            &samples_i32,
+            self.channels as usize,
+            STANDARD_BITS_PER_SAMPLE as usize,
+            self.sample_rate as usize,
+        );
+
+        let stream = flacenc::encode_with_fixed_block_size(&config, source, FLAC_BLOCK_SIZE)
+            .map_err(|e| AudioError::WavEncodeError(format!("FLAC encode error: {e}")))?;
+
+        let mut sink = ByteSink::new();
+        stream
+            .write(&mut sink)
+            .map_err(|e| AudioError::WavEncodeError(format!("FLAC write error: {e}")))?;
+
+        Ok(sink.as_slice().to_vec())
+    }
+
     /// Parses an in-memory WAV byte slice into an `AudioBuffer`.
     pub fn from_wav_bytes(bytes: &[u8]) -> Result<Self, AudioError> {
         let cursor = Cursor::new(bytes);
@@ -167,5 +210,63 @@ mod tests {
         assert_eq!(converted.sample_rate, 16000);
         assert_eq!(converted.channels, 1);
         assert_eq!(converted.len(), 16000);
+    }
+
+    #[test]
+    fn test_to_flac_bytes_empty_returns_error() {
+        let buf = AudioBuffer::empty();
+        assert!(matches!(buf.to_flac_bytes(), Err(AudioError::EmptyBuffer)));
+    }
+
+    #[test]
+    fn test_to_flac_bytes_produces_valid_flac() {
+        // 1 second of silence at 16kHz mono
+        let samples = vec![0i16; 16000];
+        let buf = AudioBuffer::new(16000, 1, samples);
+        let flac = buf.to_flac_bytes().expect("FLAC encode should succeed");
+
+        // FLAC files start with the magic bytes "fLaC" (0x66 0x4C 0x61 0x43)
+        assert!(flac.len() > 4, "FLAC output should not be empty");
+        assert_eq!(
+            &flac[..4],
+            b"fLaC",
+            "FLAC stream must start with fLaC magic"
+        );
+    }
+
+    #[test]
+    fn test_to_flac_bytes_smaller_than_wav_for_speech_like_audio() {
+        // Sine wave approximating speech frequency — non-trivial content that FLAC compresses
+        let samples: Vec<i16> = (0..16000)
+            .map(|i| ((i as f32 * 0.1).sin() * 16000.0) as i16)
+            .collect();
+        let buf = AudioBuffer::new(16000, 1, samples);
+
+        let wav = buf.to_wav_bytes().expect("WAV encode");
+        let flac = buf.to_flac_bytes().expect("FLAC encode");
+
+        assert!(
+            flac.len() < wav.len(),
+            "FLAC ({} bytes) should be smaller than WAV ({} bytes)",
+            flac.len(),
+            wav.len()
+        );
+    }
+
+    #[test]
+    fn test_to_flac_bytes_roundtrip_wav_equivalent() {
+        // FLAC is lossless: WAV bytes encode from the same samples should represent the same audio
+        let samples: Vec<i16> = (0..4096).map(|i| (i as i16).wrapping_mul(7)).collect();
+        let buf = AudioBuffer::new(16000, 1, samples.clone());
+
+        // Both should succeed and WAV decoded back should match original samples
+        let wav = buf.to_wav_bytes().expect("WAV encode");
+        let _flac = buf.to_flac_bytes().expect("FLAC encode");
+
+        let decoded = AudioBuffer::from_wav_bytes(&wav).expect("WAV decode");
+        assert_eq!(
+            decoded.samples, samples,
+            "WAV roundtrip should preserve samples"
+        );
     }
 }

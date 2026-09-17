@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 use reqwest::multipart::{Form, Part};
-use reqwest::Client;
+use reqwest::{Client, ClientBuilder};
 use serde::Deserialize;
+use tracing::warn;
 
 use super::traits::SpeechRecognizer;
 use crate::audio::AudioBuffer;
@@ -9,6 +12,33 @@ use crate::error::RecognizerError;
 
 pub const GROQ_API_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 pub const DEFAULT_GROQ_MODEL: &str = "whisper-large-v3-turbo";
+
+/// Connection timeout for establishing a TCP connection to Groq API.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Overall request timeout for transcription uploads.
+///
+/// Sufficient for ~1 minute of FLAC audio (~600 KB) at 10 KB/s upload.
+/// Increase to 180s if longer dictation sessions are expected.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// TCP keep-alive interval to prevent idle connection drops.
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+
+/// Builds a resilient HTTP client for Groq API communication.
+///
+/// - **http1_only**: disables HTTP/2 to avoid the 65535-byte flow-control window
+///   that stalls large multipart uploads on high-packet-loss networks (PPPoE MTU 1492).
+/// - Explicit timeouts prevent silent hangs on flaky Wi-Fi.
+fn build_groq_client() -> Client {
+    ClientBuilder::new()
+        .http1_only()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .tcp_keepalive(TCP_KEEPALIVE)
+        .build()
+        .expect("failed to build Groq HTTP client")
+}
 
 /// Configuration for Groq Whisper Cloud API.
 #[derive(Debug, Clone)]
@@ -85,7 +115,7 @@ impl GroqWhisperAdapter {
     pub fn new(config: GroqConfig) -> Self {
         Self {
             config,
-            client: Client::new(),
+            client: build_groq_client(),
         }
     }
 
@@ -110,7 +140,13 @@ impl GroqWhisperAdapter {
             return Ok(true);
         }
 
-        let client = Client::new();
+        let client = ClientBuilder::new()
+            .http1_only()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+
         let response = client
             .get("https://api.groq.com/openai/v1/models")
             .bearer_auth(trimmed)
@@ -137,14 +173,24 @@ impl GroqWhisperAdapter {
 #[async_trait]
 impl SpeechRecognizer for GroqWhisperAdapter {
     async fn transcribe(&self, audio: &AudioBuffer) -> Result<String, RecognizerError> {
-        let wav_bytes = audio
-            .to_16k_mono()
-            .to_wav_bytes()
-            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+        let normalized = audio.to_16k_mono();
 
-        let audio_part = Part::bytes(wav_bytes)
-            .file_name("audio.wav")
-            .mime_str("audio/wav")
+        // Prefer FLAC (lossless, 40-60% smaller than WAV) to reduce upload payload
+        // and avoid HTTP/2 flow-control stalls. Fall back to WAV if encoding fails.
+        let (audio_bytes, filename, mime) = match normalized.to_flac_bytes() {
+            Ok(flac) => (flac, "audio.flac", "audio/flac"),
+            Err(e) => {
+                warn!("FLAC encoding failed ({e}), falling back to WAV");
+                let wav = normalized
+                    .to_wav_bytes()
+                    .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+                (wav, "audio.wav", "audio/wav")
+            }
+        };
+
+        let audio_part = Part::bytes(audio_bytes)
+            .file_name(filename)
+            .mime_str(mime)
             .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
 
         let mut form = Form::new()
