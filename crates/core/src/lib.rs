@@ -7,7 +7,10 @@ pub mod recognizer;
 pub mod storage;
 
 pub use android::{
-    AndroidAccessibilityBarController, FloatingBarState, KeyboardVisibility, OverlayAnchorBounds,
+    AndroidAccessibilityBarController, AndroidPermissionBridge, AndroidPermissionManager,
+    AndroidPermissionType, AndroidPermissionsState, AndroidSettings, AndroidSettingsManager,
+    ConnectionTestOutcome, FloatingBarState, KeyboardVisibility, MobileActivationMode,
+    MockAndroidPermissionBridge, OverlayAnchorBounds, PermissionState, SttEngineInfo,
 };
 pub use audio::{AudioBuffer, AudioSource, CpalAudioSource, WavFileAudioSource};
 pub use engine::DictationEngine;

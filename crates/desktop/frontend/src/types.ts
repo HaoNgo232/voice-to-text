@@ -93,3 +93,43 @@ export interface AndroidKeyboardState {
   bounding_top: number;
 }
 
+/**
+ * Android Permissions & Settings types
+ */
+export type AndroidPermissionType =
+  | 'accessibility_service'
+  | 'overlay'
+  | 'record_audio';
+
+export type AndroidPermissionState = 'granted' | 'denied';
+
+export interface AndroidPermissionsState {
+  accessibility: AndroidPermissionState;
+  overlay: AndroidPermissionState;
+  record_audio: AndroidPermissionState;
+}
+
+export interface AndroidPermissionInfo {
+  type: AndroidPermissionType;
+  name: string;
+  description: string;
+  intent_action: string;
+  state: AndroidPermissionState;
+  required: boolean;
+}
+
+export interface AndroidSttEngineInfo {
+  provider: string;
+  model: string;
+  average_latency_ms: number;
+  buffer_retention_hours: number;
+}
+
+export interface AndroidSettingsDto {
+  groq_api_key?: string | null;
+  activation_mode: ActivationMode;
+  permissions: AndroidPermissionsState;
+  engine_info: AndroidSttEngineInfo;
+}
+
+

@@ -50,6 +50,34 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>)
       return null as T;
     case 'stop_dictation':
       return 'Văn bản phiên âm mẫu.' as T;
+    case 'get_android_permissions':
+      return {
+        accessibility: 'granted',
+        overlay: 'granted',
+        record_audio: 'granted',
+      } as T;
+    case 'open_android_permission_settings':
+      return { success: true, intent: (args?.intent as string) || 'android.settings.SETTINGS' } as T;
+    case 'get_android_settings':
+      return {
+        groq_api_key: 'gsk_mock1234567890abcdef',
+        activation_mode: 'auto_hybrid',
+        permissions: {
+          accessibility: 'granted',
+          overlay: 'granted',
+          record_audio: 'granted',
+        },
+        engine_info: {
+          provider: 'Groq Cloud',
+          model: 'whisper-large-v3-turbo',
+          average_latency_ms: 240,
+          buffer_retention_hours: 24,
+        },
+      } as T;
+    case 'save_android_settings':
+      return true as T;
+    case 'purge_android_cache':
+      return { files_removed: 3, bytes_reclaimed: 1450000, megabytes_reclaimed: 1.4 } as T;
     default:
       return null as T;
   }
