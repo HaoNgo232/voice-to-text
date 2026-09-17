@@ -39,10 +39,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var testInputEdit: EditText
     private lateinit var apiKeyInput: EditText
     private lateinit var saveKeyBtn: Button
+    private lateinit var autoSwitchBackSwitch: androidx.appcompat.widget.SwitchCompat
 
     companion object {
         const val PREFS_NAME = "voice_to_text_prefs"
         const val KEY_GROQ_API_KEY = "groq_api_key"
+        const val KEY_AUTO_SWITCH_BACK = "auto_switch_back"
         private const val REQUEST_RECORD_AUDIO = 101
 
         private const val COLOR_BACKGROUND = 0xFFF7F6F3.toInt()
@@ -275,6 +277,69 @@ class MainActivity : AppCompatActivity() {
         step3Card.addView(saveKeyBtn)
 
         layout.addView(step3Card)
+
+        val spacer4 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp16)
+        }
+        layout.addView(spacer4)
+
+        // Step 4: Keyboard Behavior Settings Card
+        val step4Card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
+            setPadding(dp16, dp16, dp16, dp16)
+        }
+
+        val behaviorTitle = TextView(this).apply {
+            text = "Bước 4: Cài đặt hành vi bàn phím"
+            textSize = 16f
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setPadding(0, 0, 0, (8 * density).toInt())
+        }
+        step4Card.addView(behaviorTitle)
+
+        val behaviorDesc = TextView(this).apply {
+            text = "Tùy chỉnh hành động sau khi chèn văn bản hoàn tất."
+            textSize = 13f
+            setTextColor(COLOR_TEXT_MUTED)
+            setPadding(0, 0, 0, dp12)
+        }
+        step4Card.addView(behaviorDesc)
+
+        val autoSwitchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val autoSwitchLabel = TextView(this).apply {
+            text = "Tự động chuyển về bàn phím chính"
+            textSize = 14f
+            setTextColor(COLOR_TEXT_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        autoSwitchRow.addView(autoSwitchLabel)
+
+        val isAutoSwitch = prefs.getBoolean(KEY_AUTO_SWITCH_BACK, true)
+        autoSwitchBackSwitch = androidx.appcompat.widget.SwitchCompat(this).apply {
+            isChecked = isAutoSwitch
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean(KEY_AUTO_SWITCH_BACK, isChecked).apply()
+                val msg = if (isChecked) {
+                    "Đã bật tự động chuyển về bàn phím chính"
+                } else {
+                    "Đã tắt tự động chuyển về bàn phím chính"
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        autoSwitchRow.addView(autoSwitchBackSwitch)
+        step4Card.addView(autoSwitchRow)
+
+        layout.addView(step4Card)
 
         scrollView.addView(layout)
         setContentView(scrollView)

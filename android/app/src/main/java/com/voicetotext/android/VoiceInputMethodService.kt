@@ -1,6 +1,9 @@
 package com.voicetotext.android
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -17,6 +20,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,10 +43,16 @@ import java.io.File
  * 5. Uses minimalist-ui warm bone palette (#F7F6F3, #FFFFFF, #111111, #787774, #FDEBEC, #9F2F2D).
  * 6. Dual-Activation: Tap-to-toggle vs Press-and-Hold (Push-to-Talk, 350ms threshold).
  * 7. Live Waveform View and Session Timer (00:00).
+ * 8. Live Audio capture via AudioRecord (16kHz mono PCM) streamed to Rust DictationEngine with real-time RMS amplitude.
+ * 9. Auto-switch back to primary keyboard upon successful text injection (configurable via KEY_AUTO_SWITCH_BACK).
+ * 10. Zero re-speaking retry resilience on transcription / network error via engine.retryLast().
  */
 class VoiceInputMethodService : InputMethodService() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private val engine = VoiceToTextEngine()
+    
+    // Injected or defaulted components to support hermetic unit testing
+    var engine: VoiceToTextEngine = VoiceToTextEngine()
+    var audioRecorder: AudioCaptureRecorder = LiveAudioRecorder()
     val activationStateMachine = ImeActivationStateMachine()
 
     private var rootView: View? = null
@@ -50,6 +61,7 @@ class VoiceInputMethodService : InputMethodService() {
     private var waveformView: WaveformView? = null
     private var micButton: Button? = null
     private var switchButton: Button? = null
+    private var openSettingsButton: Button? = null
 
     private var timerJob: Job? = null
     private var sessionDurationSeconds: Long = 0L
@@ -60,8 +72,9 @@ class VoiceInputMethodService : InputMethodService() {
 
     companion object {
         private const val TAG = "VoiceIME"
-        private const val PREFS_NAME = "voice_to_text_prefs"
-        private const val KEY_GROQ_API_KEY = "groq_api_key"
+        const val PREFS_NAME = "voice_to_text_prefs"
+        const val KEY_GROQ_API_KEY = "groq_api_key"
+        const val KEY_AUTO_SWITCH_BACK = "auto_switch_back"
 
         // Minimalist-ui warm monochrome palette
         private const val COLOR_BACKGROUND = 0xFFF7F6F3.toInt()
@@ -99,6 +112,11 @@ class VoiceInputMethodService : InputMethodService() {
         return prefs.getString(KEY_GROQ_API_KEY, null)?.takeIf { it.isNotBlank() }
             ?: System.getenv("GROQ_API_KEY")?.takeIf { it.isNotBlank() }
             ?: "mock"
+    }
+
+    fun isAutoSwitchBackEnabled(): Boolean {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_AUTO_SWITCH_BACK, true)
     }
 
     override fun onCreate() {
@@ -195,6 +213,20 @@ class VoiceInputMethodService : InputMethodService() {
         }
         surfaceCard.addView(statusTextView)
 
+        // Open settings / permission button (hidden by default, shown if permission missing)
+        openSettingsButton = Button(this).apply {
+            text = "Mở ứng dụng để cấp quyền Micro"
+            textSize = 13f
+            setTextColor(COLOR_MIC_ACTIVE_TEXT)
+            background = createRoundedDrawable(COLOR_MIC_ACTIVE_BG, cornerRadiusDp = 8f, strokeColor = COLOR_MIC_ACTIVE_TEXT, strokeWidthDp = 1)
+            setPadding(dp12, dp8, dp12, dp8)
+            visibility = View.GONE
+            setOnClickListener {
+                openMainActivityForPermission()
+            }
+        }
+        surfaceCard.addView(openSettingsButton)
+
         // Live Waveform visualization canvas
         waveformView = WaveformView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -229,6 +261,7 @@ class VoiceInputMethodService : InputMethodService() {
         statusTextView?.text = "Sẵn sàng"
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.INVISIBLE
+        openSettingsButton?.visibility = View.GONE
         waveformView?.setDictating(false)
         isErrorState = false
         isProcessing = false
@@ -299,10 +332,61 @@ class VoiceInputMethodService : InputMethodService() {
         }
     }
 
+    /**
+     * Checks if RECORD_AUDIO runtime permission is granted.
+     */
+    fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun startDictationSession() {
+        if (!hasRecordAudioPermission()) {
+            statusTextView?.text = "Chưa cấp quyền Micro. Vui lòng mở ứng dụng để cấp quyền."
+            openSettingsButton?.visibility = View.VISIBLE
+            isErrorState = true
+            updateMicButtonStyle(isSessionActive = false, isError = true)
+            activationStateMachine.reset()
+            return
+        }
+
+        openSettingsButton?.visibility = View.GONE
         scope.launch {
             val started = engine.startListening()
             if (started.isSuccess) {
+                // Start live audio capture streaming into engine
+                val captureStarted = audioRecorder.startCapture(object : AudioCaptureListener {
+                    override fun onPcmChunk(chunk: ByteArray) {
+                        engine.feedPcmChunk(chunk)
+                    }
+
+                    override fun onAmplitude(amplitude: Float) {
+                        waveformView?.updateAmplitude(amplitude)
+                    }
+
+                    override fun onError(errorMessage: String) {
+                        scope.launch {
+                            statusTextView?.text = "Lỗi thu âm: $errorMessage"
+                            isErrorState = true
+                            stopTimer()
+                            waveformView?.setDictating(false)
+                            updateMicButtonStyle(isSessionActive = false, isError = true)
+                            activationStateMachine.reset()
+                        }
+                    }
+                })
+
+                if (!captureStarted) {
+                    engine.destroy() // reset state
+                    statusTextView?.text = "Lỗi: Không thể khởi động thiết bị thu âm"
+                    isErrorState = true
+                    updateMicButtonStyle(isSessionActive = false, isError = true)
+                    activationStateMachine.reset()
+                    return@launch
+                }
+
                 isErrorState = false
                 statusTextView?.text = "Đang nghe..."
                 updateMicButtonStyle(isSessionActive = true)
@@ -319,6 +403,7 @@ class VoiceInputMethodService : InputMethodService() {
     }
 
     private fun stopAndTranscribeSession() {
+        audioRecorder.stopCapture()
         stopTimer()
         waveformView?.setDictating(false)
         executeTranscriptionPipeline(
@@ -367,6 +452,11 @@ class VoiceInputMethodService : InputMethodService() {
                     activationStateMachine.reset()
                 }
                 updateMicButtonStyle(isSessionActive = false)
+
+                // Auto-switch back to previous keyboard if enabled in settings
+                if (isAutoSwitchBackEnabled()) {
+                    switchToPreviousKeyboard()
+                }
             }.onFailure { err ->
                 val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
                 statusTextView?.text = "Lỗi: $errorMsg"
@@ -438,6 +528,17 @@ class VoiceInputMethodService : InputMethodService() {
         }
     }
 
+    private fun openMainActivityForPermission() {
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Không thể mở MainActivity", e)
+        }
+    }
+
     /**
      * Obtains the window token cleanly, simplifying the window token hierarchy.
      */
@@ -448,17 +549,6 @@ class VoiceInputMethodService : InputMethodService() {
     /**
      * Instantly switches back to the user's primary keyboard (e.g. Gboard, Laban Key)
      * adhering to ADR-0003 §4 with graceful fallback to showInputMethodPicker.
-     *
-     * Compatibility note:
-     * - On Android P (API 28) and above: InputMethodService.switchToPreviousInputMethod()
-     *   is the official platform API. It securely switches directly to the previously active
-     *   IME without requiring the client to pass an explicit window token. We check
-     *   shouldOfferSwitchingToNextInputMethod() before attempting direct switch.
-     * - On Android pre-P (API < 28): InputMethodManager.switchToLastInputMethod(token)
-     *   is used, which explicitly requires the current IME window token.
-     * - Fallback: If direct switching fails (e.g. OEM ROM restrictions, missing history,
-     *   or SecurityException), we immediately fall back to InputMethodManager.showInputMethodPicker()
-     *   so the user is never stranded on the voice-only keyboard.
      */
     @Suppress("DEPRECATION")
     fun switchToPreviousKeyboard() {
@@ -497,6 +587,7 @@ class VoiceInputMethodService : InputMethodService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        audioRecorder.stopCapture()
         stopTimer()
         waveformView?.setDictating(false)
         engine.destroy()
