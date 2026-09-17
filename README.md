@@ -80,55 +80,50 @@ sudo apt-get install -y \
 
 ---
 
-## Command Cheat Sheet (Batch Copy & Paste)
+## 🚀 One-Click Commands (Copy & Paste Chạy Luôn)
 
-Chạy tất cả các lệnh dưới đây từ **thư mục gốc (root)** của dự án:
+Dành cho người dùng mới từ máy trắng: Chỉ cần copy 1 khối lệnh duy nhất, paste vào terminal và Enter — script sẽ tự động clone repo, cài đặt dependencies và thực thi từ A đến Z:
 
-### 1. Cài đặt môi trường (Chạy lần đầu)
+### 📦 Muốn Clone và Đóng Gói Bộ Cài Đặt Phát Hành Ngay (.deb & .AppImage)
+```bash
+git clone https://github.com/HaoNgo232/voice-to-text.git && cd voice-to-text && (cd crates/desktop/frontend && bun install) && bun run build
+```
+> **File thành phẩm sau khi chạy xong:**
+> - `target/release/bundle/deb/VoiceToText_0.1.0_amd64.deb`
+> - `target/release/bundle/appimage/VoiceToText_0.1.0_amd64.AppImage`
+
+---
+
+### 💻 Muốn Clone và Chạy Ngay Ở Chế Độ Dev (Hot Reload + Rust App)
+```bash
+git clone https://github.com/HaoNgo232/voice-to-text.git && cd voice-to-text && (cd crates/desktop/frontend && bun install) && bun run dev
+```
+
+---
+
+### ⚡ Nếu máy mới tinh chưa cài thư viện Linux (Ubuntu / Debian / Mint)
+*(Cài toàn bộ thư viện GTK, WebKit, ALSA cần thiết + Clone + Build release):*
 ```bash
 sudo apt-get update && sudo apt-get install -y \
   libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
   libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
   build-essential curl wget && \
-  cd crates/desktop/frontend && bun install && cd ../../..
+git clone https://github.com/HaoNgo232/voice-to-text.git && \
+cd voice-to-text && (cd crates/desktop/frontend && bun install) && bun run build
 ```
 
-### 2. Chạy chế độ Phát triển (Dev Mode + Hot Reload)
-Tự động kích hoạt Vite dev server tại cổng 5173 và khởi chạy ứng dụng desktop Rust với HMR:
-```bash
-bun run dev
-```
+---
 
-### 3. Đóng gói bộ cài đặt phát hành (`.deb` & `.AppImage`)
-Tự động build tối ưu frontend, biên dịch Rust release và tạo 2 gói installer:
-```bash
-bun run build
-```
-> **Thành phẩm sau khi đóng gói:**
-> - Gói cài Debian/Ubuntu: `target/release/bundle/deb/VoiceToText_0.1.0_amd64.deb`
-> - Gói di động AppImage: `target/release/bundle/appimage/VoiceToText_0.1.0_amd64.AppImage`
+## 📋 Khi Đã Ở Trong Thư Mục Project (`voice-to-text/`)
 
-### 4. Build & Chạy file nhị phân độc lập (Standalone Release)
-Biên dịch file thực thi đã nhúng toàn bộ HTML/CSS/JS (chạy không cần web server hay cài đặt):
-```bash
-bun run build:binary && ./target/release/voice-to-text-desktop
-```
-
-### 5. Chạy toàn bộ Unit & Integration Tests
-Chạy 54 bài test Rust core/desktop + 28 bài test frontend Vitest:
-```bash
-bun run test
-```
-
-### 6. Kiểm tra chuẩn mã nguồn (Format & Lint)
-```bash
-cargo fmt --check && cargo clippy --all-targets -- -D warnings
-```
-
-### 7. Dọn dẹp cache & Build artifacts
-```bash
-cargo clean && rm -rf crates/desktop/frontend/dist target/release/bundle
-```
+| Mục đích | Lệnh chạy 1 dòng duy nhất |
+| :--- | :--- |
+| **Chạy DEV (Hot Reload)** | `bun run dev` |
+| **Đóng gói phát hành (.deb, .AppImage)** | `bun run build` |
+| **Build file nhị phân độc lập chạy ngay** | `bun run build:binary && ./target/release/voice-to-text-desktop` |
+| **Chạy toàn bộ 82 bài test (Rust + React)** | `bun run test` |
+| **Format & Lint kiểm tra code** | `cargo fmt --check && cargo clippy --all-targets -- -D warnings` |
+| **Dọn dẹp sạch sẽ build cache** | `cargo clean && rm -rf crates/desktop/frontend/dist target/release/bundle` |
 
 ---
 
