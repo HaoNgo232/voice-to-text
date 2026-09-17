@@ -1,6 +1,5 @@
 import React, { useState, useRef } from 'react';
 import {
-  CounterClockwiseClockIcon,
   ClockIcon,
   PlayIcon,
   PauseIcon,
@@ -23,6 +22,9 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
 }) => {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [targetInputValue, setTargetInputValue] = useState(
+    'Xin chào ban giám đốc, tôi gửi báo cáo tiến độ...'
+  );
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   const handlePlayAudio = async (id: string) => {
@@ -107,26 +109,54 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
   };
 
   return (
-    <section className="window-card history-panel" id="historySection">
-      <div className="window-header">
-        <div className="window-title">
-          <CounterClockwiseClockIcon width={14} height={14} />
-          <span>Lịch sử nhận diện giọng nói</span>
+    <section className="window-card history-panel flex flex-col" id="historySection">
+      <div className="window-header flex items-center justify-between px-5 py-3.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)]">
+        <div className="window-title flex items-center gap-2 text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
+          <ClockIcon width={14} height={14} className="text-[var(--text-secondary)]" />
+          <span>Lịch sử phiên âm (Transcription History)</span>
         </div>
 
         <div className="history-header-actions">
-          <span className="tag">
-            <span>{items.length} Dictation Session{items.length === 1 ? '' : 's'}</span>
-          </span>
+          <div className="history-count font-mono text-[11px] text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
+            {items.length} phiên đã lưu
+          </div>
         </div>
       </div>
 
-      <div className="history-list" id="historyList">
+      {/* Target App Banner & Test Input Field */}
+      <div className="target-app-banner bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] rounded-lg p-3.5 mx-5 mt-4 flex items-center justify-between">
+        <div>
+          <div className="target-title text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+              <path d="M7 15h10M7 9h4"></path>
+            </svg>
+            <span>Trường nhập liệu mẫu (Target Input Field)</span>
+          </div>
+          <div className="target-desc text-[11px] text-[var(--text-secondary)] mt-0.5">
+            Văn bản phiên âm được tự động dán thông qua cơ chế Clipboard Paste Injection.
+          </div>
+        </div>
+        <span className="tag tag-blue font-mono text-[10px]">Active Focus</span>
+      </div>
+
+      <div className="px-5 mt-2.5 mb-2">
+        <textarea
+          id="targetSimInput"
+          rows={2}
+          className="target-input-sim w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--text-primary)] rounded-md px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] font-sans transition-all outline-none resize-none"
+          value={targetInputValue}
+          onChange={(e) => setTargetInputValue(e.target.value)}
+          placeholder="Bấm phím tắt hoặc nút Recording để chèn giọng nói vào đây..."
+        />
+      </div>
+
+      <div className="history-list flex-1 px-5 pb-5 overflow-y-auto" id="historyList">
         {items.length === 0 ? (
-          <div className="history-empty-state">
-            <MagicWandIcon width={24} height={24} color="var(--text-muted)" />
+          <div className="history-empty-state py-12 text-center text-[var(--text-secondary)] text-[13px] flex flex-col items-center gap-2">
+            <MagicWandIcon width={24} height={24} className="text-[var(--text-muted)]" />
             <p>Chưa có Dictation Session nào được ghi nhận.</p>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+            <p className="text-xs text-[var(--text-muted)]">
               Nhấn tổ hợp phím tắt của bạn và bắt đầu nói để tạo Dictation Session đầu tiên.
             </p>
           </div>
@@ -151,7 +181,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                     {sizeKb !== null && (
                       <span className="tag tag-yellow">{sizeKb} KB</span>
                     )}
-                    <span className="tag tag-blue">Groq Whisper</span>
+                    <span className="tag tag-blue">Groq Turbo</span>
                   </div>
                 </div>
 

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  KeyIcon,
   EyeOpenIcon,
   EyeNoneIcon,
   CheckIcon,
@@ -90,50 +89,53 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
   };
 
   return (
-    <div className="settings-card">
-      <div className="settings-card-header">
-        <div className="card-title">
-          <KeyIcon width={14} height={14} />
-          <span>Groq Cloud API Key</span>
-        </div>
-
-        {testResult && (
+    <div className="form-group flex flex-col gap-1.5">
+      <div className="form-label text-xs uppercase font-medium text-[var(--text-secondary)] flex justify-between items-center">
+        <span>GROQ CLOUD API KEY</span>
+        {testResult ? (
           <span className={`tag ${testResult.success ? 'tag-green' : 'tag-red'}`}>
             {testResult.success ? (
               <CheckIcon width={10} height={10} />
             ) : (
               <ExclamationTriangleIcon width={10} height={10} />
             )}
-            <span>{testResult.success ? 'Đã kết nối' : testResult.message}</span>
+            <span>{testResult.success ? 'ĐÃ KẾT NỐI' : 'LỖI KẾT NỐI'}</span>
+          </span>
+        ) : (
+          <span className={`tag ${apiKey ? 'tag-green' : 'tag-yellow'}`}>
+            {apiKey ? 'ĐÃ KẾT NỐI' : 'CHƯA CẤU HÌNH'}
           </span>
         )}
       </div>
 
-      <p className="card-desc">
-        Sử dụng Groq Whisper-large-v3 để nhận diện giọng nói siêu tốc. Khóa API được mã hóa an toàn trên máy cục bộ.
-      </p>
-
       {!isEditing ? (
         /* View Mode */
-        <div className="hotkey-display">
-          <div
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: '12px',
-              padding: '6px 10px',
-              background: 'var(--bg-surface-elevated)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: '6px',
-              color: apiKey ? 'var(--text-primary)' : 'var(--text-muted)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              letterSpacing: apiKey ? '0.04em' : 'normal',
-            }}
-          >
-            {maskKey(apiKey)}
+        <div>
+          <div className="input-wrapper">
+            <div
+              className="text-input flex items-center justify-between cursor-pointer"
+              onClick={() => setShowPassword(!showPassword)}
+            >
+              <span className="font-mono text-xs">{showPassword ? apiKey : maskKey(apiKey)}</span>
+              <button
+                type="button"
+                className="input-btn-right"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowPassword(!showPassword);
+                }}
+                title={showPassword ? 'Ẩn khóa API' : 'Hiện khóa API'}
+              >
+                {showPassword ? (
+                  <EyeNoneIcon width={14} height={14} />
+                ) : (
+                  <EyeOpenIcon width={14} height={14} />
+                )}
+              </button>
+            </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div className="flex gap-2 items-center mt-2">
             <button
               type="button"
               className="btn-secondary"
@@ -164,7 +166,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
         </div>
       ) : (
         /* Edit Mode */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="flex flex-col gap-2">
           <div className="input-wrapper">
             <input
               type={showPassword ? 'text' : 'password'}
@@ -178,7 +180,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
             />
             <button
               type="button"
-              className="input-icon-btn"
+              className="input-btn-right"
               onClick={() => setShowPassword(!showPassword)}
               title={showPassword ? 'Ẩn khóa API' : 'Hiện khóa API'}
             >
@@ -190,7 +192,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div className="flex gap-2 items-center">
             <button
               type="button"
               className="btn-primary"
@@ -242,6 +244,10 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
           </div>
         </div>
       )}
+
+      <span className="form-hint text-[11px] text-[var(--text-secondary)] mt-1 block">
+        Mô hình STT: <code>whisper-large-v3-turbo</code> (Độ trễ trung bình ~240ms)
+      </span>
     </div>
   );
 };

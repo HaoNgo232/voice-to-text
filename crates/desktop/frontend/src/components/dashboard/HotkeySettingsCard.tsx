@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyboardIcon, CheckIcon, Pencil1Icon, Cross2Icon, UpdateIcon } from '../icons';
+import { CheckIcon, Cross2Icon, UpdateIcon } from '../icons';
 import { HotkeyBadges } from '../common/HotkeyBadges';
 import { safeInvoke } from '../../utils/ipc';
 
@@ -67,45 +67,38 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
   };
 
   return (
-    <div className="settings-card">
-      <div className="settings-card-header">
-        <div className="card-title">
-          <KeyboardIcon width={14} height={14} />
-          <span>Phím tắt kích hoạt toàn cục</span>
-        </div>
-
-        {successMsg && (
+    <div className="form-group flex flex-col gap-1.5">
+      <div className="form-label text-xs uppercase font-medium text-[var(--text-secondary)] flex justify-between items-center">
+        <span>PHÍM TẮT KÍCH HOẠT TOÀN CỤC</span>
+        {successMsg ? (
           <span className="tag tag-green">
             <CheckIcon width={10} height={10} />
             <span>{successMsg}</span>
           </span>
+        ) : (
+          <span className="form-hint text-[11px] text-[var(--text-secondary)]">Nhấp để gán lại</span>
         )}
       </div>
 
-      <p className="card-desc">
-        Bấm tổ hợp phím này ở bất kỳ ứng dụng nào trong hệ điều hành để bắt đầu nhập liệu bằng giọng nói.
-      </p>
-
       {!isEditing ? (
-        <div className="hotkey-display">
-          <HotkeyBadges hotkey={currentHotkey} className="hotkey-badges" />
+        <div className="hotkey-box bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] rounded-lg px-3.5 py-2.5 flex items-center justify-between">
+          <HotkeyBadges hotkey={currentHotkey} className="hotkey-badges flex items-center gap-1.5" />
 
           <button
             type="button"
-            className="btn-secondary"
+            className="btn-tool border-none bg-transparent hover:bg-[var(--bg-surface-hover)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer rounded transition-colors"
             onClick={() => {
               setIsEditing(true);
               setCandidateHotkey(currentHotkey);
               setErrorMsg(null);
             }}
           >
-            <Pencil1Icon width={12} height={12} />
-            <span>Gán lại phím</span>
+            <span>Đổi phím</span>
           </button>
         </div>
       ) : (
-        <div className="hotkey-edit-box">
-          <div className="hotkey-inline-inputs">
+        <div className="hotkey-edit-box flex flex-col gap-2 p-3 bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] rounded-lg">
+          <div className="hotkey-inline-inputs flex gap-2">
             <input
               type="text"
               className="text-input"
@@ -141,12 +134,12 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
             </button>
           </div>
 
-          <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+          <span className="text-[11px] text-[var(--text-secondary)]">
             Nhấn trực tiếp tổ hợp phím trên bàn phím của bạn.
           </span>
 
           {errorMsg && (
-            <span style={{ fontSize: '11px', color: 'var(--pastel-red-text)' }}>
+            <span className="text-[11px] text-[var(--pastel-red-text)]">
               {errorMsg}
             </span>
           )}

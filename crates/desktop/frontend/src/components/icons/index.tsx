@@ -18,6 +18,7 @@ export {
   Pencil1Icon,
   Cross2Icon,
   ReloadIcon,
+  GearIcon,
 } from '@radix-ui/react-icons';
 
 // Clean SVG primitive for Microphone

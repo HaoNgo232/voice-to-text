@@ -1,3 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg-canvas: #F7F6F3;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-surface-elevated: #F9F9F8;
+  --color-bg-surface-hover: #F2F1EE;
+
+  --color-border-subtle: #EAEAEA;
+  --color-border-light: rgba(0, 0, 0, 0.06);
+  --color-border-focus: #111111;
+
+  --color-text-primary: #111111;
+  --color-text-secondary: #787774;
+  --color-text-muted: #9B9A97;
+
+  /* Muted Pastels */
+  --color-pastel-red-bg: #FDEBEC;
+  --color-pastel-red-text: #9F2F2D;
+  --color-pastel-red-border: #F7D7D9;
+
+  --color-pastel-blue-bg: #E1F3FE;
+  --color-pastel-blue-text: #1F6C9F;
+  --color-pastel-blue-border: #CEE7F7;
+
+  --color-pastel-green-bg: #EDF3EC;
+  --color-pastel-green-text: #346538;
+  --color-pastel-green-border: #D8E5D7;
+
+  --color-pastel-yellow-bg: #FBF3DB;
+  --color-pastel-yellow-text: #956400;
+  --color-pastel-yellow-border: #F1E5C6;
+
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', monospace;
+}
+
 :root {
   --bg-canvas: #F7F6F3;
   --bg-surface: #FFFFFF;
