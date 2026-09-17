@@ -1,0 +1,195 @@
+import React from 'react';
+import { MicIcon, UpdateIcon, CheckIcon, ExclamationTriangleIcon } from '../icons';
+import type { AndroidFloatingBarState } from '../../types';
+
+export interface FloatingDictationBarProps {
+  state: AndroidFloatingBarState;
+  secondsElapsed?: number;
+  latencyMs?: number;
+  errorMessage?: string;
+  onMicTap?: () => void;
+  onStop?: () => void;
+  onCancel?: () => void;
+  onRetry?: () => void;
+}
+
+export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
+  state,
+  secondsElapsed = 0,
+  latencyMs = 240,
+  errorMessage = 'Lỗi kết nối Groq API (Audio đã lưu)',
+  onMicTap,
+  onStop,
+  onCancel,
+  onRetry,
+}) => {
+  const formatTimer = (totalSeconds: number): string => {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const handleBarClick = () => {
+    if (state === 'idle') {
+      onMicTap?.();
+    } else if (state === 'recording') {
+      onStop?.();
+    }
+  };
+
+  return (
+    <div
+      className={`floating-dictation-bar state-${state}`}
+      data-testid="floating-dictation-bar"
+      data-state={state}
+      onClick={handleBarClick}
+      role="toolbar"
+      aria-label="Floating Dictation Bar"
+    >
+      {/* Microphone Icon Button */}
+      <div
+        className="f-bar-mic"
+        data-testid="f-bar-mic"
+        onClick={(e) => {
+          e.stopPropagation();
+          handleBarClick();
+        }}
+        role="button"
+        tabIndex={0}
+        aria-label="Kích hoạt microphone"
+      >
+        {state === 'injected' ? (
+          <CheckIcon width={15} height={15} />
+        ) : state === 'retry' ? (
+          <ExclamationTriangleIcon width={15} height={15} />
+        ) : (
+          <MicIcon width={15} height={15} />
+        )}
+      </div>
+
+      {/* Center Status / Waveform / Timer */}
+      <div className="f-bar-content">
+        {state === 'idle' && (
+          <div className="f-bar-text" data-testid="f-bar-status">
+            Chạm để nói
+          </div>
+        )}
+
+        {state === 'recording' && (
+          <>
+            <div className="f-bar-waves" data-testid="f-bar-waves">
+              <div className="f-wave-bar" />
+              <div className="f-wave-bar" />
+              <div className="f-wave-bar" />
+              <div className="f-wave-bar" />
+              <div className="f-wave-bar" />
+              <div className="f-wave-bar" />
+              <div className="f-wave-bar" />
+            </div>
+            <div className="f-bar-sub" data-testid="f-bar-timer">
+              {formatTimer(secondsElapsed)}
+            </div>
+          </>
+        )}
+
+        {state === 'transcribing' && (
+          <>
+            <div className="f-bar-text" data-testid="f-bar-status">
+              Đang xử lý Groq...
+            </div>
+            <span
+              data-testid="f-bar-spinner"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <UpdateIcon width={13} height={13} className="spinner-icon" />
+            </span>
+          </>
+        )}
+
+        {state === 'injected' && (
+          <>
+            <div className="f-bar-text" data-testid="f-bar-status">
+              ✓ Đã chèn văn bản!
+            </div>
+            <div className="f-bar-sub" data-testid="f-bar-timer">
+              {latencyMs}ms
+            </div>
+          </>
+        )}
+
+        {state === 'retry' && (
+          <div className="f-bar-text" data-testid="f-bar-status" title={errorMessage}>
+            Lỗi mạng (Audio đã lưu)
+          </div>
+        )}
+      </div>
+
+      {/* Right Actions */}
+      <div className="f-bar-actions" data-testid="f-bar-actions">
+        {state === 'idle' && (
+          <span
+            className="f-bar-sub"
+            style={{
+              color: 'var(--pastel-blue-text)',
+              background: 'var(--pastel-blue-bg)',
+              padding: '2px 6px',
+              borderRadius: '4px',
+              fontSize: '10px',
+            }}
+          >
+            Groq Turbo
+          </span>
+        )}
+
+        {state === 'recording' && (
+          <>
+            {onCancel && (
+              <button
+                type="button"
+                className="btn-bar-pill"
+                data-testid="btn-bar-cancel"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancel();
+                }}
+              >
+                Huỷ
+              </button>
+            )}
+            {onStop && (
+              <button
+                type="button"
+                className="btn-bar-pill accent"
+                data-testid="btn-bar-stop"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStop();
+                }}
+              >
+                Xong
+              </button>
+            )}
+          </>
+        )}
+
+        {state === 'retry' && onRetry && (
+          <button
+            type="button"
+            className="btn-bar-pill warning"
+            data-testid="btn-bar-retry"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetry();
+            }}
+          >
+            Thử lại
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

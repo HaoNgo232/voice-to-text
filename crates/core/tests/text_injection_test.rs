@@ -9,7 +9,8 @@ use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::error::{DictationError, InjectionError};
 use voice_to_text_core::injector::desktop::mock::{MockClipboardBackend, MockKeyboardSimulator};
 use voice_to_text_core::injector::{
-    ClipboardContent, DesktopClipboardInjector, InMemoryRecordingInjector, PasteShortcut,
+    AndroidAccessibilityInjector, AndroidInjectionStrategy, ClipboardContent,
+    DesktopClipboardInjector, InMemoryRecordingInjector, MockAccessibilityBridge, PasteShortcut,
     TextInjector,
 };
 use voice_to_text_core::recognizer::FakeSpeechRecognizer;
@@ -212,4 +213,34 @@ async fn test_injection_failure_preserves_audio_buffer_in_dictation_engine() {
         injector.last_injected().as_deref(),
         Some("Nội dung thử nghiệm")
     );
+}
+
+#[tokio::test]
+async fn test_android_accessibility_injection_with_dictation_engine() {
+    let bridge = Arc::new(MockAccessibilityBridge::new());
+    let android_injector = Arc::new(AndroidAccessibilityInjector::with_strategy(
+        bridge.clone(),
+        AndroidInjectionStrategy::SetText,
+    ));
+
+    let vietnamese_speech =
+        "Hệ thống nhận diện giọng nói tự động chèn vào trường nhập liệu Android";
+    let (mut engine, _temp_cache) =
+        create_hermetic_test_engine(vietnamese_speech, android_injector.clone());
+
+    // Record and finalize dictation session
+    engine.start_recording().expect("Start recording");
+    let transcript = engine
+        .stop_and_transcribe()
+        .await
+        .expect("Stop and transcribe");
+
+    assert_eq!(transcript, vietnamese_speech);
+
+    // Verify bridge performed ACTION_SET_TEXT on focused node with exact Vietnamese text
+    let records = bridge.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].text, vietnamese_speech);
+    assert_eq!(records[0].strategy_used, AndroidInjectionStrategy::SetText);
+    assert_eq!(records[0].target.class_name, "android.widget.EditText");
 }

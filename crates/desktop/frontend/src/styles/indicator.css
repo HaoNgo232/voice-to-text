@@ -389,3 +389,170 @@
   color: var(--pastel-red-text);
   border-color: var(--pastel-red-border);
 }
+
+/* ------------------------------------------------------------- */
+/* FLOATING DICTATION BAR (ANDROID ACCESSIBILITY OVERLAY)        */
+/* ------------------------------------------------------------- */
+.floating-bar-anchor {
+  position: relative;
+  width: 100%;
+  background: transparent;
+  padding: 0 10px 8px;
+  box-sizing: border-box;
+  z-index: 20;
+}
+
+.floating-dictation-bar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  box-shadow: var(--shadow-float);
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.floating-dictation-bar:hover {
+  border-color: #D5D5D3;
+}
+
+.f-bar-mic {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.floating-dictation-bar.state-recording .f-bar-mic {
+  background: var(--pastel-red-bg);
+  color: var(--pastel-red-text);
+  border-color: var(--pastel-red-border);
+}
+
+.floating-dictation-bar.state-transcribing .f-bar-mic {
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+.floating-dictation-bar.state-injected .f-bar-mic {
+  background: var(--pastel-green-bg);
+  color: var(--pastel-green-text);
+  border-color: var(--pastel-green-border);
+}
+
+.floating-dictation-bar.state-retry .f-bar-mic {
+  background: var(--pastel-yellow-bg);
+  color: var(--pastel-yellow-text);
+  border-color: var(--pastel-yellow-border);
+}
+
+.f-bar-content {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.f-bar-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-bar-sub {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.f-bar-waves {
+  display: none;
+  align-items: center;
+  gap: 2.5px;
+  height: 16px;
+}
+
+.floating-dictation-bar.state-recording .f-bar-waves {
+  display: flex;
+}
+
+.f-wave-bar {
+  width: 2.5px;
+  height: 6px;
+  background: var(--text-primary);
+  border-radius: 1px;
+  animation: fWave 0.7s ease-in-out infinite alternate;
+}
+
+.f-wave-bar:nth-child(1) { animation-delay: 0.1s; }
+.f-wave-bar:nth-child(2) { animation-delay: 0.25s; }
+.f-wave-bar:nth-child(3) { animation-delay: 0.4s; }
+.f-wave-bar:nth-child(4) { animation-delay: 0.15s; }
+.f-wave-bar:nth-child(5) { animation-delay: 0.3s; }
+.f-wave-bar:nth-child(6) { animation-delay: 0.45s; }
+.f-wave-bar:nth-child(7) { animation-delay: 0.2s; }
+
+@keyframes fWave {
+  0% { height: 4px; opacity: 0.4; }
+  100% { height: 16px; opacity: 1; }
+}
+
+.f-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-bar-pill {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.btn-bar-pill:hover {
+  color: var(--text-primary);
+  border-color: #D5D5D3;
+}
+
+.btn-bar-pill.accent {
+  background: #111111;
+  color: #FFFFFF;
+  border-color: #111111;
+  font-weight: 600;
+}
+
+.btn-bar-pill.accent:hover {
+  background: #333333;
+}
+
+.btn-bar-pill.warning {
+  background: var(--pastel-yellow-bg);
+  color: var(--pastel-yellow-text);
+  border-color: var(--pastel-yellow-border);
+  font-weight: 600;
+}
+

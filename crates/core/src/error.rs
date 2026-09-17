@@ -72,6 +72,18 @@ pub enum InjectionError {
 
     #[error("Simulated injection error: {0}")]
     SimulationError(String),
+
+    #[error("Android accessibility node not found: {0}")]
+    AccessibilityNodeNotFound(String),
+
+    #[error("Android accessibility node is not editable: {0}")]
+    AccessibilityNodeNotEditable(String),
+
+    #[error("Android accessibility action failed: {0}")]
+    AccessibilityActionFailed(String),
+
+    #[error("Android accessibility bridge error: {0}")]
+    AccessibilityBridge(String),
 }
 
 #[derive(Error, Debug)]

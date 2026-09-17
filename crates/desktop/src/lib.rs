@@ -1,4 +1,5 @@
 pub mod activation;
+pub mod android_bar;
 pub mod commands;
 pub mod service;
 pub mod settings;
@@ -8,6 +9,9 @@ pub mod tray;
 pub use activation::{
     ActivationAction, ActivationMode, ActivationState, ActivationStateMachine, ShortcutEvent,
     DEFAULT_TAP_THRESHOLD,
+};
+pub use android_bar::{
+    AndroidAccessibilityBarController, FloatingBarState, KeyboardVisibility, OverlayAnchorBounds,
 };
 pub use commands::{
     cancel_dictation, delete_history_item, get_activation_mode, get_api_key, get_audio_data,

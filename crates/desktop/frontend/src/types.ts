@@ -67,3 +67,29 @@ export type DictationEventPayload =
       buffer_duration_sec?: number;
       partial_transcript?: string;
     };
+
+/**
+ * Android Accessibility Floating Bar State types
+ */
+export type AndroidFloatingBarState =
+  | 'idle'
+  | 'recording'
+  | 'transcribing'
+  | 'injected'
+  | 'retry';
+
+export interface AndroidOverlayBounds {
+  is_visible: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  keyboard_top_edge: number;
+}
+
+export interface AndroidKeyboardState {
+  is_visible: boolean;
+  height_px: number;
+  bounding_top: number;
+}
+

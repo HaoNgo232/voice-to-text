@@ -9,8 +9,10 @@ pub use audio::{AudioBuffer, AudioSource, CpalAudioSource, WavFileAudioSource};
 pub use engine::DictationEngine;
 pub use error::{AudioError, DictationError, InjectionError, RecognizerError, StorageError};
 pub use injector::{
-    ClipboardBackend, ClipboardContent, DesktopClipboardInjector, InMemoryRecordingInjector,
-    KeyboardSimulator, PasteShortcut, TextInjector, DEFAULT_PASTE_DELAY,
+    AccessibilityBridge, AccessibilityNodeTarget, AndroidAccessibilityInjector,
+    AndroidInjectionRecord, AndroidInjectionStrategy, ClipboardBackend, ClipboardContent,
+    DesktopClipboardInjector, InMemoryRecordingInjector, KeyboardSimulator,
+    MockAccessibilityBridge, PasteShortcut, TextInjector, DEFAULT_PASTE_DELAY,
 };
 pub use recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer};
 pub use storage::{

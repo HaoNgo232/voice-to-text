@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { HotkeyBadges } from '../components/common/HotkeyBadges';
 import { DictationPill } from '../components/indicator/DictationPill';
+import { FloatingDictationBar } from '../components/indicator/FloatingDictationBar';
 import { RetryToast } from '../components/indicator/RetryToast';
 import { ApiKeySettingsCard } from '../components/dashboard/ApiKeySettingsCard';
 import { TranscriptionHistoryList } from '../components/dashboard/TranscriptionHistoryList';
@@ -310,6 +311,88 @@ describe('Frontend Components Unit Tests', () => {
       await waitFor(() => {
         expect(screen.getByText('Chỉnh sửa')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('Android FloatingDictationBar Overlay States', () => {
+    it('renders idle state with "Chạm để nói" and "Groq Turbo" badge', () => {
+      const onMicTap = vi.fn();
+      render(<FloatingDictationBar state="idle" onMicTap={onMicTap} />);
+
+      const bar = screen.getByTestId('floating-dictation-bar');
+      expect(bar).toHaveClass('state-idle');
+      expect(screen.getByText('Chạm để nói')).toBeInTheDocument();
+      expect(screen.getByText('Groq Turbo')).toBeInTheDocument();
+
+      fireEvent.click(bar);
+      expect(onMicTap).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders recording state with waveform, timer, and Huỷ/Xong buttons', () => {
+      const onStop = vi.fn();
+      const onCancel = vi.fn();
+
+      render(
+        <FloatingDictationBar
+          state="recording"
+          secondsElapsed={8}
+          onStop={onStop}
+          onCancel={onCancel}
+        />
+      );
+
+      const bar = screen.getByTestId('floating-dictation-bar');
+      expect(bar).toHaveClass('state-recording');
+      expect(screen.getByTestId('f-bar-waves')).toBeInTheDocument();
+      expect(screen.getByText('00:08')).toBeInTheDocument();
+
+      const cancelBtn = screen.getByTestId('btn-bar-cancel');
+      const stopBtn = screen.getByTestId('btn-bar-stop');
+
+      fireEvent.click(cancelBtn);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(stopBtn);
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders transcribing state with "Đang xử lý Groq..." and spinner', () => {
+      render(<FloatingDictationBar state="transcribing" />);
+
+      const bar = screen.getByTestId('floating-dictation-bar');
+      expect(bar).toHaveClass('state-transcribing');
+      expect(screen.getByText('Đang xử lý Groq...')).toBeInTheDocument();
+      expect(screen.getByTestId('f-bar-spinner')).toBeInTheDocument();
+    });
+
+    it('renders injected state with "✓ Đã chèn văn bản!" and latency', () => {
+      render(<FloatingDictationBar state="injected" latencyMs={185} />);
+
+      const bar = screen.getByTestId('floating-dictation-bar');
+      expect(bar).toHaveClass('state-injected');
+      expect(screen.getByText('✓ Đã chèn văn bản!')).toBeInTheDocument();
+      expect(screen.getByText('185ms')).toBeInTheDocument();
+    });
+
+    it('renders retry state with error description and [Thử lại] button', () => {
+      const onRetry = vi.fn();
+      render(
+        <FloatingDictationBar
+          state="retry"
+          errorMessage="Mất kết nối mạng"
+          onRetry={onRetry}
+        />
+      );
+
+      const bar = screen.getByTestId('floating-dictation-bar');
+      expect(bar).toHaveClass('state-retry');
+      expect(screen.getByText('Lỗi mạng (Audio đã lưu)')).toBeInTheDocument();
+
+      const retryBtn = screen.getByTestId('btn-bar-retry');
+      expect(retryBtn).toHaveTextContent('Thử lại');
+
+      fireEvent.click(retryBtn);
+      expect(onRetry).toHaveBeenCalledTimes(1);
     });
   });
 });
