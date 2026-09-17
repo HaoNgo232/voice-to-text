@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voice-to-Text UI/UX Prototype Showcase</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #F7F6F3;
+      --bg-surface: #FFFFFF;
+      --bg-surface-elevated: #F9F9F8;
+      --bg-surface-hover: #F2F1EE;
+
+      --border-subtle: #EAEAEA;
+      --border-light: rgba(0, 0, 0, 0.06);
+
+      --text-primary: #111111;
+      --text-secondary: #787774;
+      --text-muted: #9B9A97;
+
+      /* Muted Pastels */
+      --pastel-red-bg: #FDEBEC;
+      --pastel-red-text: #9F2F2D;
+      --pastel-red-border: #F7D7D9;
+
+      --pastel-blue-bg: #E1F3FE;
+      --pastel-blue-text: #1F6C9F;
+      --pastel-blue-border: #CEE7F7;
+
+      --pastel-green-bg: #EDF3EC;
+      --pastel-green-text: #346538;
+      --pastel-green-border: #D8E5D7;
+
+      --pastel-yellow-bg: #FBF3DB;
+      --pastel-yellow-text: #956400;
+      --pastel-yellow-border: #F1E5C6;
+
+      --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-serif: 'Newsreader', 'Playfair Display', serif;
+      --font-mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', monospace;
+
+      --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.02);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Master Top Navigation */
+    .master-nav {
+      height: 56px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+    }
+
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      background: #111111;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+    .brand-tag {
+      font-size: 10px;
+      color: var(--pastel-blue-text);
+      background: var(--pastel-blue-bg);
+      border: 1px solid var(--pastel-blue-border);
+      padding: 2px 7px;
+      border-radius: 9999px;
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      font-family: var(--font-mono);
+    }
+
+    /* Tab Switcher */
+    .tab-switcher {
+      display: flex;
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 14px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover {
+      color: var(--text-primary);
+    }
+    .tab-btn.active {
+      background: #111111;
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-standalone {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      text-decoration: none;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      transition: all 0.15s;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn-standalone:hover {
+      color: var(--text-primary);
+      background: var(--bg-surface-hover);
+      border-color: #D5D5D3;
+    }
+
+    /* Sub-header Architecture Badges */
+    .arch-bar {
+      background: var(--bg-surface-elevated);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      overflow-x: auto;
+      font-size: 11px;
+    }
+    .arch-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      color: var(--text-secondary);
+    }
+    .arch-item strong {
+      color: var(--text-primary);
+    }
+    .arch-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .dot-green { background: var(--pastel-green-text); }
+    .dot-blue { background: var(--pastel-blue-text); }
+    .dot-yellow { background: var(--pastel-yellow-text); }
+    .dot-red { background: var(--pastel-red-text); }
+
+    /* Viewport Area */
+    .viewport-frame-wrapper {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--bg-canvas);
+    }
+
+    .iframe-container {
+      width: 100%;
+      height: calc(100vh - 96px);
+      border: none;
+      display: block;
+    }
+
+    /* Side by side layout mode */
+    .split-container {
+      display: none;
+      width: 100%;
+      height: calc(100vh - 96px);
+      grid-template-columns: 1fr 560px;
+      background: var(--bg-canvas);
+    }
+    .split-col {
+      height: 100%;
+      border-right: 1px solid var(--border-subtle);
+      overflow: hidden;
+      position: relative;
+    }
+    .split-col:last-child {
+      border-right: none;
+    }
+    .split-col iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+    .split-col-header {
+      position: absolute;
+      top: 12px;
+      left: 16px;
+      z-index: 50;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-soft);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation Bar -->
+  <header class="master-nav">
+    <div class="nav-brand">
+      <div class="brand-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+        </svg>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <span class="brand-title">Voice-to-Text Multiplatform</span>
+        <span class="brand-tag">Prototype UI</span>
+      </div>
+    </div>
+
+    <!-- Screen Tabs -->
+    <nav class="tab-switcher">
+      <button class="tab-btn active" id="tabDesktop" onclick="switchView('desktop')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+          <line x1="8" y1="21" x2="16" y2="21"></line>
+          <line x1="12" y1="17" x2="12" y2="21"></line>
+        </svg>
+        <span>Desktop Tauri + Floating Pill</span>
+      </button>
+
+      <button class="tab-btn" id="tabMobile" onclick="switchView('mobile')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+          <line x1="12" y1="18" x2="12.01" y2="18"></line>
+        </svg>
+        <span>Android Overlay + Gboard</span>
+      </button>
+
+      <button class="tab-btn" id="tabSplit" onclick="switchView('split')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="12" y1="3" x2="12" y2="21"></line>
+        </svg>
+        <span>Song song (Desktop & Mobile)</span>
+      </button>
+    </nav>
+
+    <!-- Standalone Links -->
+    <div class="nav-actions">
+      <a href="desktop.html" target="_blank" class="btn-standalone" title="Mở Desktop view tab riêng">
+        <span>Desktop Tab</span>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <line x1="10" y1="14" x2="21" y2="3"></line>
+        </svg>
+      </a>
+      <a href="mobile.html" target="_blank" class="btn-standalone" title="Mở Mobile view tab riêng">
+        <span>Mobile Tab</span>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <line x1="10" y1="14" x2="21" y2="3"></line>
+        </svg>
+      </a>
+    </div>
+  </header>
+
+  <!-- Technical Specs & ADR Alignment Bar -->
+  <aside class="arch-bar">
+    <div class="arch-item">
+      <span class="arch-dot dot-green"></span>
+      <span><strong>ADR-0001:</strong> Groq Cloud STT (whisper-large-v3-turbo, ~240ms)</span>
+    </div>
+    <div class="arch-item">
+      <span class="arch-dot dot-blue"></span>
+      <span><strong>ADR-0002:</strong> Clipboard Paste Injection (Hỗ trợ tiếng Việt có dấu toàn diện)</span>
+    </div>
+    <div class="arch-item">
+      <span class="arch-dot dot-yellow"></span>
+      <span><strong>ADR-0003:</strong> Android Accessibility Overlay (Gắn trên Gboard/Laban Key)</span>
+    </div>
+    <div class="arch-item">
+      <span class="arch-dot dot-red"></span>
+      <span><strong>Resilience:</strong> Audio Buffer 24h (Lưu an toàn khi mất mạng, Retry 1 chạm)</span>
+    </div>
+  </aside>
+
+  <!-- Viewport Container -->
+  <main class="viewport-frame-wrapper">
+    <!-- Single Full Viewport -->
+    <iframe id="singleIframe" class="iframe-container" src="desktop.html"></iframe>
+
+    <!-- Split Mode Viewport -->
+    <div id="splitContainer" class="split-container">
+      <div class="split-col">
+        <div class="split-col-header">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+          </svg>
+          <span>Desktop Workspace (Tauri)</span>
+        </div>
+        <iframe src="desktop.html"></iframe>
+      </div>
+      <div class="split-col">
+        <div class="split-col-header">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+          </svg>
+          <span>Android Overlay (Accessibility)</span>
+        </div>
+        <iframe src="mobile.html"></iframe>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const tabDesktop = document.getElementById('tabDesktop');
+    const tabMobile = document.getElementById('tabMobile');
+    const tabSplit = document.getElementById('tabSplit');
+    const singleIframe = document.getElementById('singleIframe');
+    const splitContainer = document.getElementById('splitContainer');
+
+    function switchView(mode) {
+      tabDesktop.classList.remove('active');
+      tabMobile.classList.remove('active');
+      tabSplit.classList.remove('active');
+
+      if (mode === 'desktop') {
+        tabDesktop.classList.add('active');
+        singleIframe.style.display = 'block';
+        splitContainer.style.display = 'none';
+        singleIframe.src = 'desktop.html';
+      } else if (mode === 'mobile') {
+        tabMobile.classList.add('active');
+        singleIframe.style.display = 'block';
+        splitContainer.style.display = 'none';
+        singleIframe.src = 'mobile.html';
+      } else if (mode === 'split') {
+        tabSplit.classList.add('active');
+        singleIframe.style.display = 'none';
+        splitContainer.style.display = 'grid';
+      }
+    }
+  </script>
+</body>
+</html>
