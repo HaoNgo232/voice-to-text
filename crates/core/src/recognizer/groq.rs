@@ -27,8 +27,11 @@ impl GroqConfig {
             api_key: api_key.into(),
             model: DEFAULT_GROQ_MODEL.to_string(),
             endpoint: GROQ_API_URL.to_string(),
-            language: None,
-            prompt: None,
+            language: Some("vi".to_string()),
+            prompt: Some(
+                "Nhập liệu giọng nói tiếng Việt và thuật ngữ kỹ thuật tiếng Anh (software, code, AI, UI)."
+                    .to_string(),
+            ),
             temperature: Some(0.0),
         }
     }

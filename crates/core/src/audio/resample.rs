@@ -25,6 +25,9 @@ pub fn resample_mono_pcm(samples: &[i16], src_rate: u32, target_rate: u32) -> Ve
     if src_rate == target_rate || samples.is_empty() {
         return samples.to_vec();
     }
+    if src_rate == 0 || target_rate == 0 {
+        return Vec::new();
+    }
 
     let ratio = src_rate as f64 / target_rate as f64;
     let out_len = ((samples.len() as f64) / ratio).round() as usize;
