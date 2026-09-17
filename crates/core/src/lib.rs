@@ -1,12 +1,17 @@
 pub mod audio;
 pub mod engine;
 pub mod error;
+pub mod injector;
 pub mod recognizer;
 pub mod storage;
 
 pub use audio::{AudioBuffer, AudioSource, CpalAudioSource, WavFileAudioSource};
 pub use engine::DictationEngine;
-pub use error::{AudioError, DictationError, RecognizerError, StorageError};
+pub use error::{AudioError, DictationError, InjectionError, RecognizerError, StorageError};
+pub use injector::{
+    ClipboardBackend, ClipboardContent, DesktopClipboardInjector, InMemoryRecordingInjector,
+    KeyboardSimulator, PasteShortcut, TextInjector, DEFAULT_PASTE_DELAY,
+};
 pub use recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer};
 pub use storage::{
     spawn_retention_worker, AudioBufferStorage, CacheStats, PurgeStats, StorageManager,

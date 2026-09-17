@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::audio::{AudioBuffer, AudioSource};
 use crate::error::DictationError;
+use crate::injector::TextInjector;
 use crate::recognizer::SpeechRecognizer;
 use crate::storage::{CacheStats, PurgeStats, StorageManager, TranscriptRecord};
 
@@ -22,6 +23,7 @@ pub struct DictationEngine {
     recognizer: Arc<dyn SpeechRecognizer>,
     storage: StorageManager,
     last_session: Option<LastSession>,
+    injector: Option<Arc<dyn TextInjector>>,
 }
 
 impl DictationEngine {
@@ -54,7 +56,33 @@ impl DictationEngine {
             recognizer,
             storage,
             last_session: None,
+            injector: None,
         }
+    }
+
+    /// Constructs a new DictationEngine with an injected TextInjector.
+    pub fn new_with_injector(
+        audio_source: Box<dyn AudioSource>,
+        recognizer: Arc<dyn SpeechRecognizer>,
+        injector: Arc<dyn TextInjector>,
+    ) -> Self {
+        Self::new(audio_source, recognizer).with_injector(injector)
+    }
+
+    /// Attaches an injected TextInjector to this DictationEngine.
+    pub fn with_injector(mut self, injector: Arc<dyn TextInjector>) -> Self {
+        self.injector = Some(injector);
+        self
+    }
+
+    /// Sets or removes the TextInjector on this DictationEngine.
+    pub fn set_injector(&mut self, injector: Option<Arc<dyn TextInjector>>) {
+        self.injector = injector;
+    }
+
+    /// Returns a reference to the active TextInjector, if configured.
+    pub fn injector(&self) -> Option<&Arc<dyn TextInjector>> {
+        self.injector.as_ref()
     }
 
     /// Starts capturing audio through the audio source (Dictation Session activation).
@@ -121,6 +149,11 @@ impl DictationEngine {
                     audio_buffer: audio,
                     audio_file_path: audio_path,
                 });
+
+                if let Some(ref injector) = self.injector {
+                    injector.inject(&transcript).await?;
+                }
+
                 Ok(transcript)
             }
             Err(err) => {
@@ -165,6 +198,11 @@ impl DictationEngine {
                     duration_sec,
                     &transcript,
                 )?;
+
+                if let Some(ref injector) = self.injector {
+                    injector.inject(&transcript).await?;
+                }
+
                 Ok(transcript)
             }
             Err(err) => Err(DictationError::Recognizer(err)),
@@ -259,5 +297,54 @@ mod tests {
 
         // Stop recording
         assert!(engine.stop_recording().is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_engine_auto_inject_on_transcribe_and_retry() {
+        let temp_dir = tempdir().expect("tempdir");
+        let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
+        let source = WavFileAudioSource::new(dummy_buffer);
+        let canned = "Xin chào tiếng Việt có dấu đầy đủ.";
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(canned));
+        let injector = Arc::new(crate::injector::InMemoryRecordingInjector::new());
+
+        let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
+            .expect("engine")
+            .with_injector(injector.clone());
+
+        assert!(engine.injector().is_some());
+
+        // Transcribe flow triggers injection
+        engine.start_recording().expect("start");
+        let result = engine.stop_and_transcribe().await.expect("transcribe");
+        assert_eq!(result, canned);
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(canned));
+
+        // Retry flow triggers injection as well
+        let retried = engine.retry_last().await.expect("retry");
+        assert_eq!(retried, canned);
+        assert_eq!(injector.count(), 2);
+        assert_eq!(injector.injected_texts(), vec![canned.to_string(), canned.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn test_engine_injection_failure_returns_error() {
+        let temp_dir = tempdir().expect("tempdir");
+        let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
+        let source = WavFileAudioSource::new(dummy_buffer);
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("test"));
+        let injector = Arc::new(crate::injector::InMemoryRecordingInjector::with_error("Injected fail"));
+
+        let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
+            .expect("engine")
+            .with_injector(injector);
+
+        engine.start_recording().expect("start");
+        let result = engine.stop_and_transcribe().await;
+        assert!(matches!(result, Err(DictationError::Injection(crate::error::InjectionError::SimulationError(e))) if e == "Injected fail"));
+
+        // Storage and audio buffer are still preserved despite injection failure!
+        assert!(engine.last_audio().is_some());
     }
 }

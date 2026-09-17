@@ -59,6 +59,24 @@ pub enum StorageError {
     MetadataError(String),
 }
 
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum InjectionError {
+    #[error("Clipboard access error: {0}")]
+    Clipboard(String),
+
+    #[error("Key simulation error: {0}")]
+    KeySimulation(String),
+
+    #[error("Clipboard restore error: {0}")]
+    Restore(String),
+
+    #[error("Injected text is empty")]
+    EmptyText,
+
+    #[error("Simulated injection error: {0}")]
+    SimulationError(String),
+}
+
 #[derive(Error, Debug)]
 pub enum DictationError {
     #[error("Audio error: {0}")]
@@ -69,6 +87,9 @@ pub enum DictationError {
 
     #[error("Storage error: {0}")]
     Storage(#[from] StorageError),
+
+    #[error("Text injection error: {0}")]
+    Injection(#[from] InjectionError),
 
     #[error("No audio was captured")]
     NoAudioCaptured,
