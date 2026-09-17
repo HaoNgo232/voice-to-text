@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { MicIcon, UpdateIcon, CheckIcon, ExclamationTriangleIcon } from '../icons';
 import type { AndroidFloatingBarState } from '../../types';
 
@@ -13,6 +13,8 @@ export interface FloatingDictationBarProps {
   onRetry?: () => void;
 }
 
+const HOLD_THRESHOLD_MS = 350;
+
 export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
   state,
   secondsElapsed = 0,
@@ -23,17 +25,74 @@ export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
   onCancel,
   onRetry,
 }) => {
+  const pointerDownTimeRef = useRef<number | null>(null);
+  const isHoldingRef = useRef<boolean>(false);
+  const ignoreNextClickRef = useRef<boolean>(false);
+
   const formatTimer = (totalSeconds: number): string => {
     const mins = Math.floor(totalSeconds / 60);
     const secs = totalSeconds % 60;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const handleBarClick = () => {
-    if (state === 'idle') {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    pointerDownTimeRef.current = Date.now();
+    ignoreNextClickRef.current = false;
+
+    if (state === 'idle' || state === 'retry') {
+      isHoldingRef.current = true;
+      onMicTap?.();
+    }
+  };
+
+  const handlePointerUp = (_e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerDownTimeRef.current === null) return;
+    const elapsed = Date.now() - pointerDownTimeRef.current;
+    pointerDownTimeRef.current = null;
+    ignoreNextClickRef.current = true;
+
+    if (isHoldingRef.current) {
+      isHoldingRef.current = false;
+      if (elapsed >= HOLD_THRESHOLD_MS) {
+        // Sustained hold (Push-to-Talk) -> release stops recording and transcribes
+        onStop?.();
+      }
+      // If elapsed < HOLD_THRESHOLD_MS, it's a tap-to-toggle start -> keep recording
+    } else if (state === 'recording') {
+      // Tapping/releasing while recording stops recording
+      onStop?.();
+    }
+  };
+
+  const handlePointerCancel = () => {
+    pointerDownTimeRef.current = null;
+    isHoldingRef.current = false;
+  };
+
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (ignoreNextClickRef.current) {
+      ignoreNextClickRef.current = false;
+      return;
+    }
+    // Handle keyboard or synthetic clicks (e.g. testing or accessibility tools)
+    if (state === 'idle' || state === 'retry') {
       onMicTap?.();
     } else if (state === 'recording') {
       onStop?.();
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (state === 'idle' || state === 'retry') {
+        onMicTap?.();
+      } else if (state === 'recording') {
+        onStop?.();
+      }
     }
   };
 
@@ -42,7 +101,6 @@ export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
       className={`floating-dictation-bar state-${state}`}
       data-testid="floating-dictation-bar"
       data-state={state}
-      onClick={handleBarClick}
       role="toolbar"
       aria-label="Floating Dictation Bar"
     >
@@ -50,13 +108,18 @@ export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
       <div
         className="f-bar-mic"
         data-testid="f-bar-mic"
-        onClick={(e) => {
-          e.stopPropagation();
-          handleBarClick();
-        }}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
         role="button"
         tabIndex={0}
-        aria-label="Kích hoạt microphone"
+        aria-label={
+          state === 'recording'
+            ? 'Dừng ghi âm'
+            : 'Kích hoạt microphone (Chạm hoặc nhấn giữ)'
+        }
       >
         {state === 'injected' ? (
           <CheckIcon width={15} height={15} />

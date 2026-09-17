@@ -13,8 +13,6 @@ pub enum AndroidInjectionStrategy {
     SetText,
     /// Injects text by copying to clipboard and triggering `AccessibilityNodeInfo.ACTION_PASTE`.
     Paste,
-    /// Attempts `SetText` first, and if not supported by the node, falls back to `Paste`.
-    AutoFallback,
 }
 
 /// Representation of an Android Accessibility Node target for text injection.
@@ -147,17 +145,6 @@ impl TextInjector for AndroidAccessibilityInjector {
                 }
                 self.bridge.perform_paste(&node, text)?;
             }
-            AndroidInjectionStrategy::AutoFallback => {
-                if node.supports_set_text {
-                    self.bridge.perform_set_text(&node, text)?;
-                } else if node.supports_paste {
-                    self.bridge.perform_paste(&node, text)?;
-                } else {
-                    return Err(InjectionError::AccessibilityActionFailed(
-                        "Node không hỗ trợ cả ACTION_SET_TEXT lẫn ACTION_PASTE".to_string(),
-                    ));
-                }
-            }
         }
 
         Ok(())
@@ -204,6 +191,26 @@ impl MockAccessibilityBridge {
     pub fn records(&self) -> Vec<AndroidInjectionRecord> {
         self.injection_records.lock().unwrap().clone()
     }
+
+    fn record_action(
+        &self,
+        strategy: AndroidInjectionStrategy,
+        node: &AccessibilityNodeTarget,
+        text: &str,
+    ) -> Result<(), InjectionError> {
+        if let Some(ref err) = *self.fail_action.lock().unwrap() {
+            return Err(InjectionError::AccessibilityActionFailed(err.clone()));
+        }
+        self.injection_records
+            .lock()
+            .unwrap()
+            .push(AndroidInjectionRecord {
+                target: node.clone(),
+                strategy_used: strategy,
+                text: text.to_string(),
+            });
+        Ok(())
+    }
 }
 
 impl AccessibilityBridge for MockAccessibilityBridge {
@@ -219,18 +226,7 @@ impl AccessibilityBridge for MockAccessibilityBridge {
         node: &AccessibilityNodeTarget,
         text: &str,
     ) -> Result<(), InjectionError> {
-        if let Some(ref err) = *self.fail_action.lock().unwrap() {
-            return Err(InjectionError::AccessibilityActionFailed(err.clone()));
-        }
-        self.injection_records
-            .lock()
-            .unwrap()
-            .push(AndroidInjectionRecord {
-                target: node.clone(),
-                strategy_used: AndroidInjectionStrategy::SetText,
-                text: text.to_string(),
-            });
-        Ok(())
+        self.record_action(AndroidInjectionStrategy::SetText, node, text)
     }
 
     fn perform_paste(
@@ -238,18 +234,7 @@ impl AccessibilityBridge for MockAccessibilityBridge {
         node: &AccessibilityNodeTarget,
         text: &str,
     ) -> Result<(), InjectionError> {
-        if let Some(ref err) = *self.fail_action.lock().unwrap() {
-            return Err(InjectionError::AccessibilityActionFailed(err.clone()));
-        }
-        self.injection_records
-            .lock()
-            .unwrap()
-            .push(AndroidInjectionRecord {
-                target: node.clone(),
-                strategy_used: AndroidInjectionStrategy::Paste,
-                text: text.to_string(),
-            });
-        Ok(())
+        self.record_action(AndroidInjectionStrategy::Paste, node, text)
     }
 }
 
@@ -290,23 +275,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_android_auto_fallback_strategy() {
-        // Node does not support set_text, only paste
+    async fn test_android_unsupported_action_error() {
         let node = AccessibilityNodeTarget {
             supports_set_text: false,
             supports_paste: true,
             ..Default::default()
         };
         let bridge = Arc::new(MockAccessibilityBridge::with_node(node));
-        let injector = AndroidAccessibilityInjector::with_strategy(
-            bridge.clone(),
-            AndroidInjectionStrategy::AutoFallback,
-        );
+        let injector =
+            AndroidAccessibilityInjector::with_strategy(bridge, AndroidInjectionStrategy::SetText);
 
-        injector.inject("Fallback to paste").await.expect("success");
-        let records = bridge.records();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].strategy_used, AndroidInjectionStrategy::Paste);
+        let res = injector.inject("Lỗi không hỗ trợ action").await;
+        assert!(matches!(
+            res,
+            Err(InjectionError::AccessibilityActionFailed(_))
+        ));
     }
 
     #[tokio::test]

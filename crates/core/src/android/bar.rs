@@ -311,12 +311,32 @@ mod tests {
         assert!(matches!(
             *controller.bar_state(),
             FloatingBarState::Retry { ref error_message, buffer_duration_sec }
-            if error_message == "Lỗi kết nối Groq API" && buffer_duration_sec == 3.5
+            if error_message == "Lỗi kết nối Groq API" && (buffer_duration_sec - 3.5).abs() < f32::EPSILON
         ));
 
         // Tap retry -> transcribing
         controller.on_retry_tap();
         assert_eq!(*controller.bar_state(), FloatingBarState::Transcribing);
+    }
+
+    #[test]
+    fn test_dictation_bar_mic_tap_in_retry_starts_new_recording() {
+        let mut controller = AndroidAccessibilityBarController::new(1080, 2400);
+        controller.on_keyboard_shown(700);
+
+        controller.on_transcription_error("Lỗi mạng".to_string(), 2.0);
+        assert!(matches!(
+            *controller.bar_state(),
+            FloatingBarState::Retry { .. }
+        ));
+
+        // Tapping mic while in retry starts a brand new recording session
+        let t1 = Instant::now();
+        controller.on_mic_tap(t1);
+        assert!(matches!(
+            *controller.bar_state(),
+            FloatingBarState::Recording { .. }
+        ));
     }
 
     #[test]

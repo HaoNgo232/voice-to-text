@@ -1,3 +1,4 @@
+pub mod android;
 pub mod audio;
 pub mod engine;
 pub mod error;
@@ -5,6 +6,9 @@ pub mod injector;
 pub mod recognizer;
 pub mod storage;
 
+pub use android::{
+    AndroidAccessibilityBarController, FloatingBarState, KeyboardVisibility, OverlayAnchorBounds,
+};
 pub use audio::{AudioBuffer, AudioSource, CpalAudioSource, WavFileAudioSource};
 pub use engine::DictationEngine;
 pub use error::{AudioError, DictationError, InjectionError, RecognizerError, StorageError};

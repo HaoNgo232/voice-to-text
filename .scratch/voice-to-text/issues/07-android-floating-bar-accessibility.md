@@ -15,12 +15,19 @@
 
 ## Comments
 
-- Implemented `AndroidAccessibilityInjector` in `crates/core/src/injector/android.rs` conforming to the `TextInjector` core seam with `AccessibilityBridge` abstraction, supporting `SetText`, `Paste`, and `AutoFallback` strategies, handling Vietnamese diacritics natively.
-- Implemented `AndroidAccessibilityBarController` in `crates/desktop/src/android_bar.rs` managing keyboard visibility detection (`KeyboardVisibility::Visible` / `Hidden`), overlay dynamic anchoring above the soft keyboard's top edge, and complete 5-state lifecycle (`idle`, `recording`, `transcribing`, `injected`, `retry`).
-- Implemented Android frontend component `FloatingDictationBar` in `crates/desktop/frontend/src/components/indicator/FloatingDictationBar.tsx` and accompanying CSS in `indicator.css` styled according to `minimalist-ui` and matching `prototype/mobile.html`.
+- Implemented `AndroidAccessibilityInjector` in `crates/core/src/injector/android.rs` conforming to the `TextInjector` core seam with `AccessibilityBridge` abstraction, supporting `SetText` and `Paste` strategies, handling Vietnamese diacritics natively.
+- Refactored crate boundaries: Relocated `AndroidAccessibilityBarController` and floating bar models from `crates/desktop` into `crates/core/src/android/bar.rs` (exposed via `crates/core/src/android/mod.rs` and `voice_to_text_core::android::*`), ensuring `crates/desktop` remains strictly a Tauri desktop daemon shell without mobile logic.
+- Cleaned up baseline smells:
+  - Removed unrequested `AndroidInjectionStrategy::AutoFallback` to strictly adhere to `SetText` and `Paste`.
+  - De-duplicated `perform_set_text` and `perform_paste` implementations in `MockAccessibilityBridge` through a unified `record_action` helper.
+- Frontend component and UI enhancements:
+  - Fixed full-bar click issue: Restricted recording triggers strictly to the microphone icon button (`.f-bar-mic`) rather than full toolbar clicks.
+  - Implemented press-and-hold (Push-to-Talk) support alongside tap-to-toggle with a 350ms duration threshold via pointer events.
+  - Enabled microphone button click in `retry` state to trigger immediate new dictation sessions.
+  - Replaced `--pastel-yellow-*` colors on retry mic and `.btn-bar-pill.warning` with Pale Red (`#FDEBEC` / `--pastel-red-*`) conforming to Spec §7 and `minimalist-ui`.
 - Extended test suites:
   - 6 unit tests in `crates/core/src/injector/android.rs`
   - Integration test in `crates/core/tests/text_injection_test.rs`
-  - 4 lifecycle and anchoring tests in `crates/desktop/src/android_bar.rs`
-  - 5 Vitest component tests in `crates/desktop/frontend/src/__tests__/components.test.tsx`
-- All 62 Rust tests and 38 Vitest tests pass cleanly. Clippy passes with zero warnings (`cargo clippy --all-targets -- -D warnings`).
+  - 5 lifecycle, anchoring, and retry tests in `crates/core/src/android/bar.rs`
+  - 8 Vitest component tests in `crates/desktop/frontend/src/__tests__/components.test.tsx`
+- All 66 Rust tests and 41 Vitest tests pass cleanly. Clippy passes with zero warnings (`cargo clippy --all-targets -- -D warnings`).

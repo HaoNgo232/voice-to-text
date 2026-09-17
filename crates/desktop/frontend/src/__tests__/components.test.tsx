@@ -315,7 +315,7 @@ describe('Frontend Components Unit Tests', () => {
   });
 
   describe('Android FloatingDictationBar Overlay States', () => {
-    it('renders idle state with "Chạm để nói" and "Groq Turbo" badge', () => {
+    it('renders idle state with "Chạm để nói" and "Groq Turbo" badge, only mic button triggers dictation', () => {
       const onMicTap = vi.fn();
       render(<FloatingDictationBar state="idle" onMicTap={onMicTap} />);
 
@@ -324,7 +324,77 @@ describe('Frontend Components Unit Tests', () => {
       expect(screen.getByText('Chạm để nói')).toBeInTheDocument();
       expect(screen.getByText('Groq Turbo')).toBeInTheDocument();
 
+      // Clicking full bar should NOT trigger dictation
       fireEvent.click(bar);
+      expect(onMicTap).not.toHaveBeenCalled();
+
+      // Clicking mic button DOES trigger dictation
+      fireEvent.click(screen.getByTestId('f-bar-mic'));
+      expect(onMicTap).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports press-and-hold (Push-to-Talk) on microphone button', () => {
+      const onMicTap = vi.fn();
+      const onStop = vi.fn();
+      let currentTime = 1000;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => currentTime);
+
+      render(
+        <FloatingDictationBar
+          state="idle"
+          onMicTap={onMicTap}
+          onStop={onStop}
+        />
+      );
+
+      const micBtn = screen.getByTestId('f-bar-mic');
+
+      // Pointer down immediately begins dictation session
+      fireEvent.pointerDown(micBtn, { button: 0 });
+      expect(onMicTap).toHaveBeenCalledTimes(1);
+
+      // Held for 500ms (>= 350ms Push-to-Talk threshold)
+      currentTime += 500;
+      fireEvent.pointerUp(micBtn);
+      expect(onStop).toHaveBeenCalledTimes(1);
+
+      nowSpy.mockRestore();
+    });
+
+    it('supports quick tap-to-toggle without premature stop', () => {
+      const onMicTap = vi.fn();
+      const onStop = vi.fn();
+      let currentTime = 1000;
+      const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => currentTime);
+
+      render(
+        <FloatingDictationBar
+          state="idle"
+          onMicTap={onMicTap}
+          onStop={onStop}
+        />
+      );
+
+      const micBtn = screen.getByTestId('f-bar-mic');
+
+      // Pointer down begins dictation
+      fireEvent.pointerDown(micBtn, { button: 0 });
+      expect(onMicTap).toHaveBeenCalledTimes(1);
+
+      // Quick tap release after 120ms (< 350ms threshold) keeps recording active
+      currentTime += 120;
+      fireEvent.pointerUp(micBtn);
+      expect(onStop).not.toHaveBeenCalled();
+
+      nowSpy.mockRestore();
+    });
+
+    it('allows microphone button to start a new dictation session in retry state', () => {
+      const onMicTap = vi.fn();
+      render(<FloatingDictationBar state="retry" onMicTap={onMicTap} />);
+
+      const micBtn = screen.getByTestId('f-bar-mic');
+      fireEvent.click(micBtn);
       expect(onMicTap).toHaveBeenCalledTimes(1);
     });
 
