@@ -6,10 +6,11 @@ pub mod tray;
 pub use activation::{
     ActivationAction, ActivationState, ActivationStateMachine, ShortcutEvent, DEFAULT_TAP_THRESHOLD,
 };
-pub use service::DesktopService;
+pub use service::{DesktopService, DictationState};
 pub use tray::{setup_tray, show_main_window};
 
 use std::sync::Arc;
+use tauri::{Emitter, Manager};
 use tokio::sync::Mutex;
 use tracing::info;
 
@@ -18,6 +19,10 @@ use voice_to_text_core::audio::CpalAudioSource;
 use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::injector::DesktopClipboardInjector;
 use voice_to_text_core::recognizer::{GroqConfig, GroqWhisperAdapter};
+
+pub mod commands;
+
+pub use commands::retry_last_dictation;
 
 pub fn build_production_engine() -> Result<DictationEngine, Box<dyn std::error::Error>> {
     let audio_source = Box::new(CpalAudioSource::new());
@@ -63,7 +68,11 @@ pub fn run() {
         }
     });
 
+    let service_for_setup = service.clone();
+
     tauri::Builder::default()
+        .manage(service)
+        .invoke_handler(tauri::generate_handler![retry_last_dictation])
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
@@ -87,10 +96,35 @@ pub fn run() {
         .setup(move |app| {
             setup_tray(app.handle())?;
 
-            // Register Ctrl+Space
+            // Register global hotkey: Ctrl+Space
             let shortcut: Shortcut = "ctrl+space".parse().expect("Valid shortcut syntax");
             app.global_shortcut().register(shortcut)?;
             info!("Registered global shortcut: Ctrl + Space");
+
+            // Attach state listener to emit events and control floating indicator window visibility
+            let app_handle = app.handle().clone();
+            let state_service = service_for_setup.clone();
+            tauri::async_runtime::spawn(async move {
+                state_service
+                    .add_state_listener(Arc::new(move |state: &DictationState| {
+                        let _ = app_handle.emit("dictation-state-changed", state);
+
+                        if let Some(indicator_win) = app_handle.get_webview_window("indicator") {
+                            match state {
+                                DictationState::SessionActive
+                                | DictationState::Transcribing
+                                | DictationState::Error { .. }
+                                | DictationState::Success { .. } => {
+                                    let _ = indicator_win.show();
+                                }
+                                DictationState::Idle => {
+                                    let _ = indicator_win.hide();
+                                }
+                            }
+                        }
+                    }))
+                    .await;
+            });
 
             Ok(())
         })

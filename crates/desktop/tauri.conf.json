@@ -17,6 +17,23 @@
         "fullscreen": false,
         "visible": false,
         "label": "main"
+      },
+      {
+        "title": "Voice-to-Text Indicator",
+        "url": "indicator.html",
+        "label": "indicator",
+        "width": 380,
+        "height": 260,
+        "resizable": false,
+        "fullscreen": false,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "focus": false,
+        "focusable": true,
+        "skipTaskbar": true,
+        "shadow": false
       }
     ],
     "security": {

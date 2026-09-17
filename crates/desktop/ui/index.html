@@ -1349,12 +1349,22 @@
       retryToast.classList.remove('show');
     }
 
-    function triggerRetry() {
+    async function triggerRetry() {
       hideRetryToast();
       setPillState('transcribing');
-      setTimeout(() => {
-        setPillState('success');
-      }, 800);
+      if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
+        try {
+          await window.__TAURI__.core.invoke('retry_last_dictation');
+          setPillState('success');
+        } catch (err) {
+          setPillState('ready');
+          showRetryToast();
+        }
+      } else {
+        setTimeout(() => {
+          setPillState('success');
+        }, 800);
+      }
     }
 
     function copyBufferMeta() {

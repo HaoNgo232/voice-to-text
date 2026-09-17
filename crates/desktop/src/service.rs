@@ -8,11 +8,38 @@ use voice_to_text_core::error::DictationError;
 
 use crate::activation::{ActivationAction, ActivationState, ActivationStateMachine, ShortcutEvent};
 
+use serde::{Deserialize, Serialize};
+
+/// Visual / feedback state emitted by the dictation lifecycle to the floating indicator window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "payload")]
+pub enum DictationState {
+    /// System is idle, ready for user activation.
+    Idle,
+    /// Active voice input session: user is speaking, audio is being captured into buffer.
+    SessionActive,
+    /// Transcribing: audio capture finalized, dispatching audio buffer to STT provider.
+    Transcribing,
+    /// Success: transcription finished, text injected into focused cursor position.
+    Success {
+        latency_ms: u64,
+        transcript_snippet: String,
+    },
+    /// Error: network disconnection or cloud API failure, presenting interactive Retry Toast.
+    Error {
+        error_message: String,
+        buffer_duration_sec: f32,
+    },
+}
+
+pub type StateListener = Arc<dyn Fn(&DictationState) + Send + Sync + 'static>;
+
 /// Desktop background service coordinating the global hotkey state machine,
 /// dictation session lifecycle, Groq transcription, and text injection.
 pub struct DesktopService {
     state_machine: Mutex<ActivationStateMachine>,
     engine: Arc<Mutex<DictationEngine>>,
+    state_listeners: Mutex<Vec<StateListener>>,
 }
 
 impl DesktopService {
@@ -21,6 +48,7 @@ impl DesktopService {
         Self {
             state_machine: Mutex::new(ActivationStateMachine::default()),
             engine,
+            state_listeners: Mutex::new(Vec::new()),
         }
     }
 
@@ -33,6 +61,21 @@ impl DesktopService {
         Self {
             state_machine: Mutex::new(ActivationStateMachine::new(tap_threshold)),
             engine,
+            state_listeners: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Registers a state change listener callback.
+    pub async fn add_state_listener(&self, listener: StateListener) {
+        let mut listeners = self.state_listeners.lock().await;
+        listeners.push(listener);
+    }
+
+    /// Emits a dictation state change to all registered listeners.
+    pub async fn emit_state(&self, state: &DictationState) {
+        let listeners = self.state_listeners.lock().await;
+        for listener in listeners.iter() {
+            listener(state);
         }
     }
 
@@ -73,21 +116,50 @@ impl DesktopService {
                     error!("Failed to start dictation session: {err}");
                     let mut sm = self.state_machine.lock().await;
                     sm.reset();
+                    self.emit_state(&DictationState::Error {
+                        error_message: err.to_string(),
+                        buffer_duration_sec: 0.0,
+                    })
+                    .await;
                     return Err(err);
                 }
+                self.emit_state(&DictationState::SessionActive).await;
             }
 
             ActivationAction::StopAndTranscribe => {
                 info!("Global hotkey finalized: stopping dictation session, transcribing, and injecting");
+                self.emit_state(&DictationState::Transcribing).await;
+                let start_transcribe = Instant::now();
                 let mut engine = self.engine.lock().await;
                 match engine.trigger_release().await {
                     Ok(text) => {
-                        info!("Transcription and injection succeeded: '{text}'");
+                        let latency_ms = start_transcribe.elapsed().as_millis() as u64;
+                        info!("Transcription and injection succeeded in {latency_ms}ms: '{text}'");
+                        let snippet = if text.chars().count() > 30 {
+                            let s: String = text.chars().take(30).collect();
+                            format!("{s}...")
+                        } else {
+                            text.clone()
+                        };
+                        self.emit_state(&DictationState::Success {
+                            latency_ms,
+                            transcript_snippet: snippet,
+                        })
+                        .await;
                     }
                     Err(err) => {
                         error!("Transcription / injection failed: {err}");
+                        let duration = engine
+                            .last_audio()
+                            .map(|b| b.duration_seconds())
+                            .unwrap_or(0.0);
                         let mut sm = self.state_machine.lock().await;
                         sm.reset();
+                        self.emit_state(&DictationState::Error {
+                            error_message: err.to_string(),
+                            buffer_duration_sec: duration,
+                        })
+                        .await;
                         return Err(err);
                     }
                 }
@@ -101,8 +173,40 @@ impl DesktopService {
 
     /// Re-submits the last Audio Buffer from the previous Dictation Session without re-speaking.
     pub async fn retry_last(&self) -> Result<String, DictationError> {
+        self.emit_state(&DictationState::Transcribing).await;
+        let start_retry = Instant::now();
         let mut engine = self.engine.lock().await;
-        engine.retry_last().await
+        match engine.retry_last().await {
+            Ok(text) => {
+                let latency_ms = start_retry.elapsed().as_millis() as u64;
+                info!("Retry succeeded in {latency_ms}ms: '{text}'");
+                let snippet = if text.chars().count() > 30 {
+                    let s: String = text.chars().take(30).collect();
+                    format!("{s}...")
+                } else {
+                    text.clone()
+                };
+                self.emit_state(&DictationState::Success {
+                    latency_ms,
+                    transcript_snippet: snippet,
+                })
+                .await;
+                Ok(text)
+            }
+            Err(err) => {
+                error!("Retry failed: {err}");
+                let duration = engine
+                    .last_audio()
+                    .map(|b| b.duration_seconds())
+                    .unwrap_or(0.0);
+                self.emit_state(&DictationState::Error {
+                    error_message: err.to_string(),
+                    buffer_duration_sec: duration,
+                })
+                .await;
+                Err(err)
+            }
+        }
     }
 }
 
@@ -267,5 +371,101 @@ mod tests {
             injector.last_injected().as_deref(),
             Some("Đã khôi phục sau lỗi mạng!")
         );
+    }
+
+    #[tokio::test]
+    async fn test_service_emits_dictation_states_on_success_lifecycle() {
+        let temp_dir = tempdir().expect("tempdir");
+        let text = "Kiểm tra chu trình phát sự kiện DictationState.";
+        let (service, _) = create_test_service(text, temp_dir.path());
+
+        let emitted_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let states_clone = emitted_states.clone();
+        service
+            .add_state_listener(Arc::new(move |state: &DictationState| {
+                states_clone.lock().unwrap().push(state.clone());
+            }))
+            .await;
+
+        let t0 = Instant::now();
+        // 1. Press hotkey -> SessionActive
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("press");
+
+        // 2. Release after hold -> Transcribing -> Success
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(1000))
+            .await
+            .expect("release");
+
+        let states = emitted_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 3);
+        assert_eq!(states[0], DictationState::SessionActive);
+        assert_eq!(states[1], DictationState::Transcribing);
+        match &states[2] {
+            DictationState::Success {
+                transcript_snippet, ..
+            } => {
+                assert!(transcript_snippet.contains("Kiểm tra"));
+            }
+            other => panic!("Expected DictationState::Success, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_service_emits_error_and_retry_states() {
+        let temp_dir = tempdir().expect("tempdir");
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_error("Kết nối timeout"));
+        let (service, _) =
+            create_test_service_with_recognizer(recognizer.clone(), temp_dir.path());
+
+        let emitted_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let states_clone = emitted_states.clone();
+        service
+            .add_state_listener(Arc::new(move |state: &DictationState| {
+                states_clone.lock().unwrap().push(state.clone());
+            }))
+            .await;
+
+        let t0 = Instant::now();
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("press");
+        let _ = service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(1000))
+            .await;
+
+        {
+            let states = emitted_states.lock().unwrap().clone();
+            assert_eq!(states.len(), 3);
+            assert_eq!(states[0], DictationState::SessionActive);
+            assert_eq!(states[1], DictationState::Transcribing);
+            match &states[2] {
+                DictationState::Error { error_message, .. } => {
+                    assert!(error_message.contains("Kết nối timeout"));
+                }
+                other => panic!("Expected DictationState::Error, got {:?}", other),
+            }
+        }
+
+        // Retry with zero re-speaking
+        recognizer.set_canned_text("Đã hồi phục sau lỗi.");
+        let retried = service.retry_last().await.expect("retry");
+        assert_eq!(retried, "Đã hồi phục sau lỗi.");
+
+        let states = emitted_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 5);
+        assert_eq!(states[3], DictationState::Transcribing);
+        match &states[4] {
+            DictationState::Success {
+                transcript_snippet, ..
+            } => {
+                assert!(transcript_snippet.contains("Đã hồi phục"));
+            }
+            other => panic!("Expected DictationState::Success, got {:?}", other),
+        }
     }
 }
