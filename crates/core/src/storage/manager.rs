@@ -1,0 +1,168 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::audio::{AudioBufferStorage, CacheStats, PurgeStats};
+use super::history::{TranscriptRecord, TranscriptionHistoryStore};
+use crate::audio::AudioBuffer;
+use crate::error::StorageError;
+
+/// Unified manager orchestrating audio buffer file retention and transcription history.
+#[derive(Debug, Clone)]
+pub struct StorageManager {
+    audio_storage: AudioBufferStorage,
+    history_store: TranscriptionHistoryStore,
+    cache_dir: PathBuf,
+}
+
+impl StorageManager {
+    /// Creates a new StorageManager with audio buffers under `<cache_dir>/audio_buffer/`
+    /// and history in `<cache_dir>/transcription_history.json`.
+    pub fn new(cache_dir: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let cache_dir = cache_dir.as_ref().to_path_buf();
+        let audio_storage = AudioBufferStorage::new(&cache_dir)?;
+        let history_file = cache_dir.join("transcription_history.json");
+        let history_store = TranscriptionHistoryStore::new(history_file)?;
+
+        Ok(Self {
+            audio_storage,
+            history_store,
+            cache_dir,
+        })
+    }
+
+    /// Returns the cache root directory.
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
+    /// Access the underlying audio buffer storage.
+    pub fn audio_storage(&self) -> &AudioBufferStorage {
+        &self.audio_storage
+    }
+
+    /// Access the underlying transcription history store.
+    pub fn history_store(&self) -> &TranscriptionHistoryStore {
+        &self.history_store
+    }
+
+    /// Saves raw audio buffer to disk prior to STT dispatch.
+    pub fn save_audio(&self, audio: &AudioBuffer) -> Result<(String, PathBuf), StorageError> {
+        self.audio_storage.save_audio(audio)
+    }
+
+    /// Saves raw audio buffer with an explicit session ID.
+    pub fn save_audio_with_id(
+        &self,
+        session_id: &str,
+        audio: &AudioBuffer,
+    ) -> Result<PathBuf, StorageError> {
+        self.audio_storage.save_audio_with_id(session_id, audio)
+    }
+
+    /// Reads an audio buffer from the given file path.
+    pub fn load_audio(&self, path: impl AsRef<Path>) -> Result<AudioBuffer, StorageError> {
+        self.audio_storage.load_audio(path)
+    }
+
+    /// Records a successful transcription into history and persists it to disk.
+    pub fn record_success(
+        &mut self,
+        session_id: &str,
+        audio_path: Option<PathBuf>,
+        duration_sec: f32,
+        transcript_text: &str,
+    ) -> Result<TranscriptRecord, StorageError> {
+        let record = TranscriptRecord::new(session_id, duration_sec, transcript_text, audio_path);
+        self.history_store.add_record(record.clone())?;
+        Ok(record)
+    }
+
+    /// Immediately deletes all cached audio files, syncs history to decouple audio paths,
+    /// and returns the reclaimed byte count and number of files removed.
+    pub fn purge_audio_cache(&mut self) -> Result<CacheStats, StorageError> {
+        let stats = self.audio_storage.purge_audio_cache()?;
+        self.history_store.sync_audio_status()?;
+        Ok(stats)
+    }
+
+    /// Purges audio files older than `max_age` (e.g. 24 hours), updates history records
+    /// to reflect expired audio paths without losing text transcripts, and returns stats.
+    pub fn purge_expired(&mut self, max_age: Duration) -> Result<PurgeStats, StorageError> {
+        let stats = self.audio_storage.purge_expired(max_age)?;
+        self.history_store.sync_audio_status()?;
+        Ok(stats)
+    }
+
+    /// Returns all transcription history records.
+    pub fn history(&self) -> Vec<TranscriptRecord> {
+        self.history_store.records().to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+    use tempfile::tempdir;
+
+    fn sample_buffer() -> AudioBuffer {
+        AudioBuffer::new(16000, 1, vec![100, 200, 300, 400])
+    }
+
+    #[test]
+    fn test_storage_manager_purge_and_retention_preserves_history() {
+        let dir = tempdir().expect("tempdir");
+        let mut manager = StorageManager::new(dir.path()).expect("new manager");
+
+        let buffer = sample_buffer();
+        let (session_id_1, path_1) = manager.save_audio(&buffer).expect("save 1");
+        let (session_id_2, path_2) = manager.save_audio(&buffer).expect("save 2");
+
+        // Record both in history
+        manager
+            .record_success(&session_id_1, Some(path_1.clone()), 0.5, "Đoạn 1")
+            .expect("record 1");
+        manager
+            .record_success(&session_id_2, Some(path_2.clone()), 0.5, "Đoạn 2")
+            .expect("record 2");
+
+        assert_eq!(manager.history().len(), 2);
+        assert_eq!(manager.history()[0].audio_file_path, Some(path_1.clone()));
+        assert_eq!(manager.history()[1].audio_file_path, Some(path_2.clone()));
+
+        // Make session 1 older than 24h
+        let now = SystemTime::now();
+        let past = now - Duration::from_secs(25 * 3600);
+        filetime::set_file_mtime(&path_1, filetime::FileTime::from_system_time(past))
+            .expect("set mtime");
+
+        // Run purge_expired(24h)
+        let stats = manager
+            .purge_expired(Duration::from_secs(24 * 3600))
+            .expect("purge expired");
+        assert_eq!(stats.files_removed, 1);
+        assert!(!path_1.exists());
+        assert!(path_2.exists());
+
+        // Check history: session 1 transcript text remains intact, audio_file_path is None!
+        let hist = manager.history();
+        assert_eq!(hist.len(), 2);
+        assert_eq!(hist[0].transcript_text, "Đoạn 1");
+        assert_eq!(hist[0].audio_file_path, None);
+        assert_eq!(hist[1].transcript_text, "Đoạn 2");
+        assert_eq!(hist[1].audio_file_path, Some(path_2.clone()));
+
+        // Now run full purge_audio_cache()
+        let purge_stats = manager.purge_audio_cache().expect("purge cache");
+        assert_eq!(purge_stats.files_removed, 1);
+        assert!(!path_2.exists());
+
+        // Check history: both texts remain intact, both audio_file_path are None!
+        let hist_after = manager.history();
+        assert_eq!(hist_after.len(), 2);
+        assert_eq!(hist_after[0].transcript_text, "Đoạn 1");
+        assert_eq!(hist_after[0].audio_file_path, None);
+        assert_eq!(hist_after[1].transcript_text, "Đoạn 2");
+        assert_eq!(hist_after[1].audio_file_path, None);
+    }
+}

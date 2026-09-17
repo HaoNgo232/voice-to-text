@@ -45,12 +45,30 @@ pub enum RecognizerError {
 }
 
 #[derive(Error, Debug)]
+pub enum StorageError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Audio error: {0}")]
+    Audio(#[from] AudioError),
+
+    #[error("Serialization error: {0}")]
+    Serialization(String),
+
+    #[error("Metadata error: {0}")]
+    MetadataError(String),
+}
+
+#[derive(Error, Debug)]
 pub enum DictationError {
     #[error("Audio error: {0}")]
     Audio(#[from] AudioError),
 
     #[error("Speech recognition error: {0}")]
     Recognizer(#[from] RecognizerError),
+
+    #[error("Storage error: {0}")]
+    Storage(#[from] StorageError),
 
     #[error("No audio was captured")]
     NoAudioCaptured,

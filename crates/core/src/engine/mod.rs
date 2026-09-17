@@ -1,29 +1,64 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::audio::{AudioBuffer, AudioSource};
 use crate::error::DictationError;
 use crate::recognizer::SpeechRecognizer;
+use crate::storage::{CacheStats, PurgeStats, StorageManager, TranscriptRecord};
+
+/// Preserved state of the most recent dictation session for zero re-speaking resilience.
+#[derive(Debug, Clone)]
+pub struct LastSession {
+    pub session_id: String,
+    pub audio_buffer: AudioBuffer,
+    pub audio_file_path: PathBuf,
+}
 
 /// Deep module encapsulating audio capture, buffer retention, retry logic,
-/// and speech recognition dispatch.
+/// storage persistence, and speech recognition dispatch.
 pub struct DictationEngine {
     audio_source: Box<dyn AudioSource>,
     recognizer: Arc<dyn SpeechRecognizer>,
-    last_audio_buffer: Option<AudioBuffer>,
+    storage: StorageManager,
+    last_session: Option<LastSession>,
 }
 
 impl DictationEngine {
-    /// Constructs a new DictationEngine with injected audio source and speech recognizer seams.
+    /// Constructs a new DictationEngine with default cache storage directory.
     pub fn new(audio_source: Box<dyn AudioSource>, recognizer: Arc<dyn SpeechRecognizer>) -> Self {
+        let cache_dir = std::env::temp_dir().join("voice_to_text_buffer");
+        let storage =
+            StorageManager::new(cache_dir).expect("Failed to initialize default cache storage");
+        Self::with_storage(audio_source, recognizer, storage)
+    }
+
+    /// Constructs a DictationEngine rooted at a custom cache directory.
+    pub fn with_cache_dir(
+        audio_source: Box<dyn AudioSource>,
+        recognizer: Arc<dyn SpeechRecognizer>,
+        cache_dir: impl AsRef<Path>,
+    ) -> Result<Self, DictationError> {
+        let storage = StorageManager::new(cache_dir)?;
+        Ok(Self::with_storage(audio_source, recognizer, storage))
+    }
+
+    /// Constructs a DictationEngine with an injected StorageManager.
+    pub fn with_storage(
+        audio_source: Box<dyn AudioSource>,
+        recognizer: Arc<dyn SpeechRecognizer>,
+        storage: StorageManager,
+    ) -> Self {
         Self {
             audio_source,
             recognizer,
-            last_audio_buffer: None,
+            storage,
+            last_session: None,
         }
     }
 
-    /// Starts capturing audio through the audio source.
-    pub fn start_recording(&mut self) -> Result<(), DictationError> {
+    /// Starts capturing audio through the audio source (Dictation Session activation).
+    pub fn start_session(&mut self) -> Result<(), DictationError> {
         if self.audio_source.is_recording() {
             return Err(DictationError::AlreadyRecording);
         }
@@ -31,46 +66,142 @@ impl DictationEngine {
         Ok(())
     }
 
+    /// Alias for start_session.
+    pub fn start_recording(&mut self) -> Result<(), DictationError> {
+        self.start_session()
+    }
+
     /// Stops audio capture and returns the captured AudioBuffer.
-    /// Preserves the buffer in memory for zero re-speaking resilience.
-    pub fn stop_recording(&mut self) -> Result<AudioBuffer, DictationError> {
+    pub fn stop_session(&mut self) -> Result<AudioBuffer, DictationError> {
         if !self.audio_source.is_recording() {
             return Err(DictationError::NotRecording);
         }
 
         let audio = self.audio_source.stop()?;
-        self.last_audio_buffer = Some(audio.clone());
         Ok(audio)
     }
 
-    /// Stops capturing audio and immediately dispatches it to the speech recognizer.
-    /// Even if recognition fails, the raw audio buffer remains preserved for immediate retry.
-    pub async fn stop_and_transcribe(&mut self) -> Result<String, DictationError> {
-        let audio = self.stop_recording()?;
-        let transcript = self.recognizer.transcribe(&audio).await?;
-        Ok(transcript)
+    /// Alias for stop_session.
+    pub fn stop_recording(&mut self) -> Result<AudioBuffer, DictationError> {
+        self.stop_session()
     }
 
-    /// Re-submits the last captured audio buffer to the speech recognizer
+    /// Primary trigger press action (Initiates recording or acts as toggle).
+    pub fn trigger_press(&mut self) -> Result<(), DictationError> {
+        self.start_session()
+    }
+
+    /// Primary trigger release action (Finalizes audio, saves buffer, transcribes, and records history).
+    pub async fn trigger_release(&mut self) -> Result<String, DictationError> {
+        self.stop_and_transcribe().await
+    }
+
+    /// Stops capturing audio, saves the audio buffer to disk, and immediately dispatches it to STT.
+    ///
+    /// Even if cloud transcription fails (e.g. network drop or API error):
+    /// 1. The raw audio file is safely retained on disk.
+    /// 2. The session buffer is preserved in state so `retry_last()` can re-send it with zero re-speaking.
+    pub async fn stop_and_transcribe(&mut self) -> Result<String, DictationError> {
+        let audio = self.stop_session()?;
+
+        // Save raw audio to disk buffer PRIOR to calling cloud STT
+        let (session_id, audio_path) = self.storage.save_audio(&audio)?;
+        self.last_session = Some(LastSession {
+            session_id: session_id.clone(),
+            audio_buffer: audio.clone(),
+            audio_file_path: audio_path.clone(),
+        });
+
+        match self.recognizer.transcribe(&audio).await {
+            Ok(transcript) => {
+                let duration_sec = audio.duration_seconds();
+                self.storage.record_success(
+                    &session_id,
+                    Some(audio_path),
+                    duration_sec,
+                    &transcript,
+                )?;
+                Ok(transcript)
+            }
+            Err(err) => {
+                // Audio buffer remains safely preserved on disk and in memory
+                Err(DictationError::Recognizer(err))
+            }
+        }
+    }
+
+    /// Re-submits the preserved audio buffer from the most recent session
     /// without requiring the user to re-speak.
-    pub async fn retry_last(&self) -> Result<String, DictationError> {
-        let audio = self
-            .last_audio_buffer
+    /// If successful, saves the result into Transcription History.
+    pub async fn retry_last(&mut self) -> Result<String, DictationError> {
+        let last = self
+            .last_session
             .as_ref()
             .ok_or(DictationError::NoPreviousSession)?;
 
-        let transcript = self.recognizer.transcribe(audio).await?;
-        Ok(transcript)
+        let audio = last.audio_buffer.clone();
+        let session_id = last.session_id.clone();
+        let audio_path = last.audio_file_path.clone();
+
+        match self.recognizer.transcribe(&audio).await {
+            Ok(transcript) => {
+                let duration_sec = audio.duration_seconds();
+                self.storage.record_success(
+                    &session_id,
+                    Some(audio_path),
+                    duration_sec,
+                    &transcript,
+                )?;
+                Ok(transcript)
+            }
+            Err(err) => Err(DictationError::Recognizer(err)),
+        }
     }
 
     /// Returns a reference to the last captured audio buffer if any.
     pub fn last_audio(&self) -> Option<&AudioBuffer> {
-        self.last_audio_buffer.as_ref()
+        self.last_session.as_ref().map(|s| &s.audio_buffer)
+    }
+
+    /// Returns a reference to the last saved audio file path if any.
+    pub fn last_audio_path(&self) -> Option<&Path> {
+        self.last_session
+            .as_ref()
+            .map(|s| s.audio_file_path.as_path())
     }
 
     /// Checks if audio recording is currently active.
     pub fn is_recording(&self) -> bool {
         self.audio_source.is_recording()
+    }
+
+    /// Retrieves all past transcription history records.
+    pub fn history(&self) -> Vec<TranscriptRecord> {
+        self.storage.history()
+    }
+
+    /// Immediately purges all cached audio buffer files, updating transcription history
+    /// records to unlink expired audio while indefinitely preserving text transcripts.
+    pub fn purge_audio_cache(&mut self) -> Result<CacheStats, DictationError> {
+        let stats = self.storage.purge_audio_cache()?;
+        Ok(stats)
+    }
+
+    /// Scans and purges audio buffer files older than `max_age` (e.g. 24 hours),
+    /// keeping transcript text intact.
+    pub fn purge_expired(&mut self, max_age: Duration) -> Result<PurgeStats, DictationError> {
+        let stats = self.storage.purge_expired(max_age)?;
+        Ok(stats)
+    }
+
+    /// Access the underlying StorageManager.
+    pub fn storage(&self) -> &StorageManager {
+        &self.storage
+    }
+
+    /// Access mutable reference to the underlying StorageManager.
+    pub fn storage_mut(&mut self) -> &mut StorageManager {
+        &mut self.storage
     }
 }
 
@@ -79,13 +210,16 @@ mod tests {
     use super::*;
     use crate::audio::WavFileAudioSource;
     use crate::recognizer::FakeSpeechRecognizer;
+    use tempfile::tempdir;
 
     #[tokio::test]
     async fn test_engine_state_guards() {
+        let temp_dir = tempdir().expect("tempdir");
         let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
         let source = WavFileAudioSource::new(dummy_buffer);
         let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("test"));
-        let mut engine = DictationEngine::new(Box::new(source), recognizer);
+        let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
+            .expect("engine");
 
         // Cannot stop when not recording
         assert!(matches!(

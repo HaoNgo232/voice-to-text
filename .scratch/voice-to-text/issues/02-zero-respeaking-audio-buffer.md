@@ -4,11 +4,11 @@
 
 **Blocked by:** 01: Core Dictation Loop Tracer Bullet
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Save raw audio for each dictation session to `<cache_dir>/audio_buffer/<timestamp>_<uuid>.wav` prior to calling STT.
-- [ ] Intercept network errors/timeouts and preserve the failed session's audio buffer in state.
-- [ ] Calling `retry_last()` successfully dispatches the preserved audio buffer without prompting the user for new audio.
-- [ ] Run a background retention worker that deletes audio files older than 24 hours while keeping transcript history records intact.
-- [ ] Calling `purge_audio_cache()` immediately deletes all cached audio files and returns the reclaimed byte count.
-- [ ] Integration tests verify the failure -> retry loop and 24-hour expiration filter.
+- [x] Save raw audio for each dictation session to `<cache_dir>/audio_buffer/<timestamp>_<uuid>.wav` prior to calling STT.
+- [x] Intercept network errors/timeouts and preserve the failed session's audio buffer in state.
+- [x] Calling `retry_last()` successfully dispatches the preserved audio buffer without prompting the user for new audio.
+- [x] Run a background retention worker that deletes audio files older than 24 hours while keeping transcript history records intact.
+- [x] Calling `purge_audio_cache()` immediately deletes all cached audio files and returns the reclaimed byte count.
+- [x] Integration tests verify the failure -> retry loop and 24-hour expiration filter.
