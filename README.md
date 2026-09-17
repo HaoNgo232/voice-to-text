@@ -88,17 +88,27 @@ git clone https://github.com/your-username/voice-to-text.git
 cd voice-to-text
 ```
 
-### 2. Install Frontend Dependencies & Build Bundle
+### 2. Install Frontend Dependencies
 ```bash
 cd crates/desktop/frontend
 bun install
-bun run build
-cd ../../..
 ```
 
-### 3. Run the Desktop Application
+### 3. Run the Desktop Application (Development Mode)
 ```bash
-cargo run -p voice-to-text-desktop
+# Automatically launches Vite dev server + Rust desktop daemon with HMR
+bun run tauri dev
+```
+*(Alternatively, run `bun run dev` in one terminal and `cargo run -p voice-to-text-desktop` in another).*
+
+### 4. Build & Run Standalone (Production Release)
+```bash
+# Build bundled installer (.deb, .AppImage)
+bun run tauri build
+
+# Or build standalone release binary
+bun run build
+cargo run --release -p voice-to-text-desktop
 ```
 
 Once launched:
