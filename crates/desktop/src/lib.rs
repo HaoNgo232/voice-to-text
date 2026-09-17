@@ -153,6 +153,28 @@ pub fn run() {
             app.global_shortcut().register(shortcut)?;
             info!("Registered global shortcut: {hotkey_str}");
 
+            // Anchor the Floating Dictation Pill to the bottom-right corner of the primary
+            // monitor on startup (otherwise the WM drops the frameless overlay in the middle
+            // of the screen). The user can drag it anywhere afterwards; the position is kept.
+            if let Some(pill) = app.get_webview_window("indicator") {
+                if let (Ok(Some(monitor)), Ok(size)) = (pill.primary_monitor(), pill.outer_size()) {
+                    const MARGIN: u32 = 12;
+                    let monitor_pos = monitor.position();
+                    let monitor_size = monitor.size();
+                    let inset_x = monitor_size
+                        .width
+                        .saturating_sub(size.width)
+                        .saturating_sub(MARGIN);
+                    let inset_y = monitor_size
+                        .height
+                        .saturating_sub(size.height)
+                        .saturating_sub(MARGIN);
+                    let x = monitor_pos.x + inset_x as i32;
+                    let y = monitor_pos.y + inset_y as i32;
+                    let _ = pill.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+            }
+
             // Attach state listener to emit events and control floating indicator window visibility
             let app_handle = app.handle().clone();
             let state_service = service_for_setup.clone();

@@ -2,8 +2,8 @@
 
 > High-speed, low-latency cross-platform voice dictation system that automatically injects transcribed speech directly into focused input fields without stealing window focus.
 
-[![Rust Tests](https://img.shields.io/badge/Rust%20Tests-52%2F52%20passed-brightgreen.svg)](#development--testing)
-[![Frontend Tests](https://img.shields.io/badge/Vitest-26%2F26%20passed-brightgreen.svg)](#development--testing)
+[![Rust Tests](https://img.shields.io/badge/Rust%20Tests-54%2F54%20passed-brightgreen.svg)](#development--testing)
+[![Frontend Tests](https://img.shields.io/badge/Vitest-28%2F28%20passed-brightgreen.svg)](#development--testing)
 [![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2-blue.svg)](https://v2.tauri.app/)
 [![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite%20MPA-61dafb.svg)](https://react.dev/)
 [![STT Provider](https://img.shields.io/badge/STT%20Provider-Groq%20Cloud%20Whisper-orange.svg)](https://groq.com/)
@@ -82,48 +82,109 @@ sudo apt-get install -y \
 
 ## 🚀 One-Click Commands (Copy & Paste Chạy Luôn)
 
-Dành cho người dùng mới từ máy trắng: Chỉ cần copy 1 khối lệnh duy nhất, paste vào terminal và Enter — script sẽ tự động clone repo, cài đặt dependencies và thực thi từ A đến Z:
+Dành cho người dùng mới từ máy trắng: chỉ cần copy **toàn bộ một khối lệnh** bên dưới, paste vào terminal và nhấn Enter — mỗi khối tự động clone repo, cài dependencies và chạy từ A đến Z.
 
-### 📦 Muốn Clone và Đóng Gói Bộ Cài Đặt Phát Hành Ngay (.deb & .AppImage)
+Mỗi khối là các lệnh nối tiếp nhau, viết mỗi lệnh trên một dòng để dễ đọc và dễ copy-paste.
+
+### 📦 Clone và Đóng Gói Bộ Cài Đặt Phát Hành Ngay (.deb & .AppImage)
+
 ```bash
-git clone https://github.com/HaoNgo232/voice-to-text.git && cd voice-to-text && (cd crates/desktop/frontend && bun install) && bun run build
+# 1. Clone repository
+git clone https://github.com/HaoNgo232/voice-to-text.git
+cd voice-to-text
+
+# 2. Cài dependencies frontend (Bun)
+bun install --cwd crates/desktop/frontend
+
+# 3. Build release bundles (.deb + .AppImage)
+bun run build
 ```
+
 > **File thành phẩm sau khi chạy xong:**
 > - `target/release/bundle/deb/VoiceToText_0.1.0_amd64.deb`
 > - `target/release/bundle/appimage/VoiceToText_0.1.0_amd64.AppImage`
 
 ---
 
-### 💻 Muốn Clone và Chạy Ngay Ở Chế Độ Dev (Hot Reload + Rust App)
+### 💻 Clone và Chạy Ngay Ở Chế Độ Dev (Hot Reload + Rust App)
+
 ```bash
-git clone https://github.com/HaoNgo232/voice-to-text.git && cd voice-to-text && (cd crates/desktop/frontend && bun install) && bun run dev
+# 1. Clone repository
+git clone https://github.com/HaoNgo232/voice-to-text.git
+cd voice-to-text
+
+# 2. Cài dependencies frontend (Bun)
+bun install --cwd crates/desktop/frontend
+
+# 3. Chạy app ở chế độ dev (Vite hot reload + Tauri desktop)
+bun run dev
 ```
 
 ---
 
 ### ⚡ Nếu máy mới tinh chưa cài thư viện Linux (Ubuntu / Debian / Mint)
-*(Cài toàn bộ thư viện GTK, WebKit, ALSA cần thiết + Clone + Build release):*
+
+Cài toàn bộ thư viện GTK, WebKit, ALSA cần thiết, sau đó clone và build release:
+
 ```bash
-sudo apt-get update && sudo apt-get install -y \
-  libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
-  libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
-  build-essential curl wget && \
-git clone https://github.com/HaoNgo232/voice-to-text.git && \
-cd voice-to-text && (cd crates/desktop/frontend && bun install) && bun run build
+# 1. Cài system dependencies
+sudo apt-get update
+sudo apt-get install -y \
+  libasound2-dev \
+  libgtk-3-dev \
+  libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev \
+  libxdo-dev \
+  build-essential \
+  curl \
+  wget
+
+# 2. Clone repository
+git clone https://github.com/HaoNgo232/voice-to-text.git
+cd voice-to-text
+
+# 3. Cài dependencies frontend (Bun)
+bun install --cwd crates/desktop/frontend
+
+# 4. Build release bundles
+bun run build
 ```
+
+> **Lưu ý:** khối trên giả định máy bạn đã có **Rust (rustup)** và **Bun** — xem mục [Prerequisites](#prerequisites) để cài trước.
 
 ---
 
 ## 📋 Khi Đã Ở Trong Thư Mục Project (`voice-to-text/`)
 
-| Mục đích | Lệnh chạy 1 dòng duy nhất |
+Mọi lệnh bên dưới chạy từ **thư mục gốc repo** (nơi có `package.json`).
+
+| Mục đích | Lệnh |
 | :--- | :--- |
 | **Chạy DEV (Hot Reload)** | `bun run dev` |
 | **Đóng gói phát hành (.deb, .AppImage)** | `bun run build` |
-| **Build file nhị phân độc lập chạy ngay** | `bun run build:binary && ./target/release/voice-to-text-desktop` |
-| **Chạy toàn bộ 82 bài test (Rust + React)** | `bun run test` |
-| **Format & Lint kiểm tra code** | `cargo fmt --check && cargo clippy --all-targets -- -D warnings` |
-| **Dọn dẹp sạch sẽ build cache** | `cargo clean && rm -rf crates/desktop/frontend/dist target/release/bundle` |
+| **Build file nhị phân độc lập** | `bun run build:binary` |
+| **Chạy toàn bộ 82 bài test (54 Rust + 28 Frontend)** | `bun run test` |
+
+Các quy trình nhiều bước được viết thành khối `bash` nhiều dòng thay vì nối bằng `&&`, để copy-paste và đọc đều rõ ràng:
+
+**Build file nhị phân rồi chạy ngay:**
+```bash
+bun run build:binary
+./target/release/voice-to-text-desktop
+```
+
+**Format & Lint kiểm tra code:**
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+**Dọn dẹp sạch sẽ build cache:**
+```bash
+cargo clean
+rm -rf crates/desktop/frontend/dist target/release/bundle
+```
 
 ---
 
@@ -153,9 +214,15 @@ Settings are saved in `~/.config/voice-to-text/settings.json` with secure Unix f
 
 ## Development & Testing
 
+Run the whole suite (Rust + frontend) from the repository root:
+
+```bash
+bun run test
+```
+
 ### Running Tests
 
-#### 1. Rust Core & Desktop Test Suite
+#### 1. Rust Core & Desktop Test Suite (54 tests)
 ```bash
 # Run all unit and integration tests across the workspace
 cargo test --workspace
@@ -164,7 +231,7 @@ cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 ```
 
-#### 2. Frontend Vitest & TypeScript Verification
+#### 2. Frontend Vitest & TypeScript Verification (28 tests)
 ```bash
 cd crates/desktop/frontend
 
@@ -213,7 +280,7 @@ Contributions are welcome! Please follow these steps:
 2. Adhere to the code standards:
    - Rust code must format cleanly (`cargo fmt --check`) and pass `cargo clippy --all-targets -- -D warnings`.
    - Frontend components must follow the `minimalist-ui` guidelines (off-black `#111111`, Warm Bone `#F7F6F3`, muted pastels, no generic thin-line icon libraries).
-3. Ensure all tests pass (`cargo test --workspace && bun run --cwd crates/desktop/frontend test`).
+3. Ensure all tests pass by running `bun run test` from the repository root (54 Rust tests + 28 frontend tests).
 4. Commit your changes with conventional commit messages (`feat: ...`, `fix: ...`).
 5. Open a Pull Request against `master`.
 

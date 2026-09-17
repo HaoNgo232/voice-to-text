@@ -149,6 +149,8 @@
 }
 
 .dictation-pill {
+  position: relative;
+  overflow: hidden;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
@@ -299,6 +301,46 @@
 @keyframes spin {
   100% {
     transform: rotate(360deg);
+  }
+}
+
+/* Drag affordance: the whole pill moves the overlay window, buttons stay clickable */
+.dictation-pill.pill-draggable {
+  cursor: grab;
+}
+
+.dictation-pill.pill-draggable:active {
+  cursor: grabbing;
+}
+
+.dictation-pill.pill-draggable .pill-btn-action {
+  cursor: pointer;
+}
+
+/* Indeterminate progress bar shown while the STT provider is working */
+.pill-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--pastel-blue-bg);
+  overflow: hidden;
+}
+
+.pill-progress-bar {
+  width: 40%;
+  height: 100%;
+  background: var(--pastel-blue-text);
+  animation: indeterminate 1.1s ease-in-out infinite;
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
   }
 }
 

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as tauriCore from '@tauri-apps/api/core';
 import * as tauriEvent from '@tauri-apps/api/event';
-import { safeInvoke, safeListen } from '../utils/ipc';
+import * as tauriWindow from '@tauri-apps/api/window';
+import { safeInvoke, safeListen, startWindowDrag } from '../utils/ipc';
 import type { CacheStatsDto, ConnectionTestResult, HistoryItemDto, PurgeStatsDto } from '../types';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -10,6 +11,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: vi.fn(),
 }));
 
 describe('IPC Wrapper Contract & Unit Tests', () => {
@@ -161,6 +166,11 @@ describe('IPC Wrapper Contract & Unit Tests', () => {
       const unlisten = await safeListen('dictation_event', vi.fn());
       expect(typeof unlisten).toBe('function');
       expect(() => unlisten()).not.toThrow();
+    });
+
+    it('startWindowDrag is a no-op in the browser dev preview', async () => {
+      await expect(startWindowDrag()).resolves.toBeUndefined();
+      expect(tauriWindow.getCurrentWindow).not.toHaveBeenCalled();
     });
   });
 });

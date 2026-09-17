@@ -4,12 +4,14 @@ import { HotkeyBadges } from '../components/common/HotkeyBadges';
 import { DictationPill } from '../components/indicator/DictationPill';
 import { RetryToast } from '../components/indicator/RetryToast';
 import { ApiKeySettingsCard } from '../components/dashboard/ApiKeySettingsCard';
+import { TranscriptionHistoryList } from '../components/dashboard/TranscriptionHistoryList';
 import * as ipcModule from '../utils/ipc';
-import type { ErrorPayload } from '../types';
+import type { ErrorPayload, HistoryItemDto } from '../types';
 
 vi.mock('../utils/ipc', () => ({
   safeInvoke: vi.fn(),
   safeListen: vi.fn().mockResolvedValue(() => {}),
+  startWindowDrag: vi.fn(),
 }));
 
 describe('Frontend Components Unit Tests', () => {
@@ -102,6 +104,36 @@ describe('Frontend Components Unit Tests', () => {
       fireEvent.click(cancelBtn);
       expect(onCancelMock).toHaveBeenCalledTimes(1);
     });
+
+    it('starts a window drag on pill mousedown and ignores clicks on the action buttons', () => {
+      const onDragStart = vi.fn();
+      const { container } = render(
+        <DictationPill
+          state="SessionActive"
+          secondsElapsed={3}
+          onDragStart={onDragStart}
+          onCancel={vi.fn()}
+        />
+      );
+
+      const pill = container.querySelector('.dictation-pill') as HTMLElement;
+      expect(pill).toHaveClass('pill-draggable');
+
+      fireEvent.mouseDown(pill);
+      expect(onDragStart).toHaveBeenCalledTimes(1);
+
+      fireEvent.mouseDown(screen.getByLabelText('Tắt / Hủy phiên âm'));
+      expect(onDragStart).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders an indeterminate progress bar only while transcribing', () => {
+      const transcribing = render(<DictationPill state="Transcribing" secondsElapsed={0} />);
+      expect(transcribing.container.querySelector('.pill-progress')).toBeInTheDocument();
+      transcribing.unmount();
+
+      const idle = render(<DictationPill state="Idle" secondsElapsed={0} />);
+      expect(idle.container.querySelector('.pill-progress')).not.toBeInTheDocument();
+    });
   });
 
   describe('RetryToast with ErrorPayload Data Clump refactoring', () => {
@@ -168,6 +200,38 @@ describe('Frontend Components Unit Tests', () => {
 
       fireEvent.click(screen.getByLabelText('Đóng thông báo'));
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('TranscriptionHistoryList deletion (no confirmation popup)', () => {
+    const mockItem: HistoryItemDto = {
+      id: 'session-1',
+      timestamp: '2026-09-17T16:11:00',
+      timestamp_epoch_ms: Date.now(),
+      duration_sec: 1.0,
+      transcript_text: 'Tiếng Việt hoàn chỉnh: Phở bò, bún chả, cà phê trứng và bánh mì Sài Gòn.',
+      has_audio: false,
+      audio_size_bytes: null,
+    };
+
+    it('deletes the Dictation Session immediately without asking for confirmation', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue(undefined);
+      const confirmSpy = vi.spyOn(window, 'confirm');
+      const onItemDeleted = vi.fn();
+
+      render(<TranscriptionHistoryList items={[mockItem]} onItemDeleted={onItemDeleted} />);
+
+      fireEvent.click(screen.getByTitle('Xóa Dictation Session khỏi lịch sử'));
+
+      await waitFor(() => {
+        expect(ipcModule.safeInvoke).toHaveBeenCalledWith('delete_history_item', {
+          id: 'session-1',
+        });
+      });
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(onItemDeleted).toHaveBeenCalledTimes(1);
+
+      confirmSpy.mockRestore();
     });
   });
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { DictationPill } from './DictationPill';
 import { RetryToast } from './RetryToast';
-import { safeInvoke, safeListen } from '../../utils/ipc';
+import { safeInvoke, safeListen, startWindowDrag } from '../../utils/ipc';
 import type { DictationEventPayload, DictationStateName, ErrorPayload } from '../../types';
 
 export const IndicatorApp: React.FC = () => {
@@ -193,6 +193,9 @@ export const IndicatorApp: React.FC = () => {
           hotkey={hotkey}
           onStop={handleStop}
           onCancel={handleCancel}
+          onDragStart={() => {
+            void startWindowDrag();
+          }}
         />
       </div>
     </div>

@@ -64,3 +64,18 @@ export async function safeListen<T>(event: string, callback: EventCallback<T>): 
     console.log(`[Tauri Mock Unlisten] Detached listener for ${event}`);
   };
 }
+
+/**
+ * Starts a native window drag for the current webview window.
+ * Used by the Floating Dictation Pill so the user can reposition the overlay.
+ * No-op in the browser dev preview, where there is no native window to move.
+ */
+export async function startWindowDrag(): Promise<void> {
+  if (!isTauriContext()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().startDragging();
+  } catch (err) {
+    console.warn('Không thể kéo cửa sổ overlay:', err);
+  }
+}

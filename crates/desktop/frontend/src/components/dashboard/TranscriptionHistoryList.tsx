@@ -84,10 +84,6 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa Dictation Session này khỏi lịch sử?')) {
-      return;
-    }
-
     try {
       await safeInvoke('delete_history_item', { id });
       if (playingId === id && audioPlayerRef.current) {
@@ -97,7 +93,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
       }
       onItemDeleted?.();
     } catch (err) {
-      alert(`Lỗi khi xóa Dictation Session: ${String(err)}`);
+      console.error('Lỗi khi xóa Dictation Session:', err);
     }
   };
 

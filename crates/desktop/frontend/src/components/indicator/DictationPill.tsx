@@ -18,6 +18,7 @@ interface DictationPillProps {
   hotkey?: string;
   onStop?: () => void;
   onCancel?: () => void;
+  onDragStart?: () => void;
   onClick?: () => void;
 }
 
@@ -28,6 +29,7 @@ export const DictationPill: React.FC<DictationPillProps> = ({
   hotkey = 'Ctrl+Space',
   onStop,
   onCancel,
+  onDragStart,
   onClick,
 }) => {
   const formatTimer = (totalSeconds: number): string => {
@@ -79,9 +81,18 @@ export const DictationPill: React.FC<DictationPillProps> = ({
       break;
   }
 
+  // Dragging the pill moves the whole overlay window, except when the user is
+  // interacting with one of the pill action buttons.
+  const handleMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!onDragStart) return;
+    if ((event.target as HTMLElement).closest('button')) return;
+    onDragStart();
+  };
+
   return (
     <div
-      className={`dictation-pill ${stateClass}`}
+      className={`dictation-pill ${stateClass}${onDragStart ? ' pill-draggable' : ''}`}
+      onMouseDown={handleMouseDown}
       onClick={onClick}
       role="status"
       aria-live="polite"
@@ -94,6 +105,12 @@ export const DictationPill: React.FC<DictationPillProps> = ({
       </div>
 
       {state === 'SessionActive' && <Waveform />}
+
+      {state === 'Transcribing' && (
+        <div className="pill-progress" role="progressbar" aria-label="Đang xử lý phiên âm">
+          <div className="pill-progress-bar" />
+        </div>
+      )}
 
       <div className="pill-actions">
         {state === 'SessionActive' && onStop && (
