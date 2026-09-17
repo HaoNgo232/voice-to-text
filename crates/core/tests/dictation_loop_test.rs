@@ -20,7 +20,13 @@ async fn test_dictation_loop_success_flow() {
         WavFileAudioSource::from_file(&fixture_path).expect("Failed to create WavFileAudioSource");
     let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(expected_transcript));
 
-    let mut engine = DictationEngine::new(Box::new(audio_source), recognizer.clone());
+    let temp_dir = tempfile::tempdir().expect("Failed to create tempdir");
+    let mut engine = DictationEngine::with_cache_dir(
+        Box::new(audio_source),
+        recognizer.clone(),
+        temp_dir.path(),
+    )
+    .expect("Failed to create DictationEngine");
 
     // Step 1: Start recording
     engine.start_recording().expect("Failed to start recording");
@@ -61,7 +67,13 @@ async fn test_dictation_loop_network_error_preserves_audio_buffer() {
         WavFileAudioSource::from_file(&fixture_path).expect("Failed to create WavFileAudioSource");
     let recognizer = Arc::new(FakeSpeechRecognizer::with_error("Connection timeout"));
 
-    let mut engine = DictationEngine::new(Box::new(audio_source), recognizer.clone());
+    let temp_dir = tempfile::tempdir().expect("Failed to create tempdir");
+    let mut engine = DictationEngine::with_cache_dir(
+        Box::new(audio_source),
+        recognizer.clone(),
+        temp_dir.path(),
+    )
+    .expect("Failed to create DictationEngine");
 
     engine.start_recording().expect("Start recording failed");
     let result = engine.stop_and_transcribe().await;
