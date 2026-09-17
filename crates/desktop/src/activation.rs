@@ -444,8 +444,7 @@ mod tests {
         assert_eq!(rep2, ActivationAction::None);
 
         // 3. User releases (OS dropped event), then taps Ctrl+Space again 2 seconds later to stop
-        let act_stop =
-            sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(2100));
+        let act_stop = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(2100));
         assert_eq!(act_stop, ActivationAction::StopAndTranscribe);
         assert!(matches!(
             sm.state(),

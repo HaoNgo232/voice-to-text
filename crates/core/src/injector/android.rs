@@ -238,6 +238,143 @@ impl AccessibilityBridge for MockAccessibilityBridge {
     }
 }
 
+/// Seam trait abstracting direct Android InputMethodService `InputConnection` text injection.
+///
+/// In production on Android, this connects via JNI to Kotlin's
+/// `InputMethodService.getCurrentInputConnection().commitText(text, newCursorPosition)`.
+pub trait InputConnectionBridge: Send + Sync {
+    /// Commits text into the currently active InputConnection.
+    fn commit_text(&self, text: &str, new_cursor_position: i32) -> Result<(), InjectionError>;
+
+    /// Returns true if an active InputConnection is currently bound.
+    fn has_active_connection(&self) -> bool {
+        true
+    }
+}
+
+/// Direct Android InputMethodService (`InputConnection`) text injector.
+///
+/// Unlike accessibility-based injection, this does not require AccessibilityService
+/// or SYSTEM_ALERT_WINDOW permissions, allowing sensitive banking apps to run unimpeded.
+pub struct AndroidImeInjector {
+    bridge: Arc<dyn InputConnectionBridge>,
+    cursor_position: i32,
+}
+
+impl AndroidImeInjector {
+    /// Constructs a new `AndroidImeInjector` with default cursor position 1
+    /// (places cursor immediately after injected text).
+    pub fn new(bridge: Arc<dyn InputConnectionBridge>) -> Self {
+        Self {
+            bridge,
+            cursor_position: 1,
+        }
+    }
+
+    /// Constructs a new `AndroidImeInjector` with custom cursor position.
+    pub fn with_cursor_position(
+        bridge: Arc<dyn InputConnectionBridge>,
+        cursor_position: i32,
+    ) -> Self {
+        Self {
+            bridge,
+            cursor_position,
+        }
+    }
+
+    /// Access the underlying bridge.
+    pub fn bridge(&self) -> &Arc<dyn InputConnectionBridge> {
+        &self.bridge
+    }
+
+    /// Configured cursor position applied on commit.
+    pub fn cursor_position(&self) -> i32 {
+        self.cursor_position
+    }
+}
+
+#[async_trait]
+impl TextInjector for AndroidImeInjector {
+    async fn inject(&self, text: &str) -> Result<(), InjectionError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+
+        if !self.bridge.has_active_connection() {
+            return Err(InjectionError::NoActiveInputConnection);
+        }
+
+        self.bridge.commit_text(text, self.cursor_position)
+    }
+}
+
+/// Test double / mock implementation of `InputConnectionBridge` for hermetic testing.
+#[derive(Debug, Default)]
+pub struct MockInputConnectionBridge {
+    pub committed_texts: Mutex<Vec<(String, i32)>>,
+    pub is_active: Mutex<bool>,
+    pub fail_error: Mutex<Option<String>>,
+}
+
+impl MockInputConnectionBridge {
+    pub fn new() -> Self {
+        Self {
+            committed_texts: Mutex::new(Vec::new()),
+            is_active: Mutex::new(true),
+            fail_error: Mutex::new(None),
+        }
+    }
+
+    pub fn with_inactive() -> Self {
+        Self {
+            committed_texts: Mutex::new(Vec::new()),
+            is_active: Mutex::new(false),
+            fail_error: Mutex::new(None),
+        }
+    }
+
+    pub fn with_error(error_msg: impl Into<String>) -> Self {
+        Self {
+            committed_texts: Mutex::new(Vec::new()),
+            is_active: Mutex::new(true),
+            fail_error: Mutex::new(Some(error_msg.into())),
+        }
+    }
+
+    pub fn set_active(&self, active: bool) {
+        *self.is_active.lock().unwrap() = active;
+    }
+
+    pub fn committed(&self) -> Vec<(String, i32)> {
+        self.committed_texts.lock().unwrap().clone()
+    }
+
+    pub fn last_committed(&self) -> Option<String> {
+        self.committed_texts
+            .lock()
+            .unwrap()
+            .last()
+            .map(|(text, _)| text.clone())
+    }
+}
+
+impl InputConnectionBridge for MockInputConnectionBridge {
+    fn commit_text(&self, text: &str, new_cursor_position: i32) -> Result<(), InjectionError> {
+        if let Some(ref err) = *self.fail_error.lock().unwrap() {
+            return Err(InjectionError::InputConnectionFailed(err.clone()));
+        }
+        self.committed_texts
+            .lock()
+            .unwrap()
+            .push((text.to_string(), new_cursor_position));
+        Ok(())
+    }
+
+    fn has_active_connection(&self) -> bool {
+        *self.is_active.lock().unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,5 +464,65 @@ mod tests {
 
         injector.inject("").await.expect("noop success");
         assert!(bridge.records().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_ime_injector_commits_vietnamese_text() {
+        let bridge = Arc::new(MockInputConnectionBridge::new());
+        let injector = AndroidImeInjector::new(bridge.clone());
+
+        let vietnamese_sample = "Xin chào Việt Nam, giọng nói chuyển thành văn bản chính xác!";
+        injector
+            .inject(vietnamese_sample)
+            .await
+            .expect("IME injection should succeed");
+
+        let committed = bridge.committed();
+        assert_eq!(committed.len(), 1);
+        assert_eq!(committed[0].0, vietnamese_sample);
+        assert_eq!(committed[0].1, 1);
+        assert_eq!(bridge.last_committed().as_deref(), Some(vietnamese_sample));
+    }
+
+    #[tokio::test]
+    async fn test_ime_injector_empty_text_is_noop() {
+        let bridge = Arc::new(MockInputConnectionBridge::new());
+        let injector = AndroidImeInjector::new(bridge.clone());
+
+        injector.inject("").await.expect("empty text is noop");
+        assert!(bridge.committed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_ime_injector_error_when_no_active_connection() {
+        let bridge = Arc::new(MockInputConnectionBridge::with_inactive());
+        let injector = AndroidImeInjector::new(bridge);
+
+        let res = injector.inject("Test").await;
+        assert_eq!(res, Err(InjectionError::NoActiveInputConnection));
+    }
+
+    #[tokio::test]
+    async fn test_ime_injector_error_when_commit_fails() {
+        let bridge = Arc::new(MockInputConnectionBridge::with_error("IPC disconnected"));
+        let injector = AndroidImeInjector::new(bridge);
+
+        let res = injector.inject("Test").await;
+        assert_eq!(
+            res,
+            Err(InjectionError::InputConnectionFailed(
+                "IPC disconnected".to_string()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_ime_injector_custom_cursor_position() {
+        let bridge = Arc::new(MockInputConnectionBridge::new());
+        let injector = AndroidImeInjector::with_cursor_position(bridge.clone(), 0);
+
+        assert_eq!(injector.cursor_position(), 0);
+        injector.inject("Hello").await.expect("success");
+        assert_eq!(bridge.committed(), vec![("Hello".to_string(), 0)]);
     }
 }

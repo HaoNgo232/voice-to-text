@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Voice To Text</string>
+    <string name="ime_name">Bàn phím Giọng nói (Voice IME)</string>
+    <string name="subtype_vi">Tiếng Việt (Giọng nói)</string>
+</resources>

@@ -44,10 +44,12 @@ pub trait KeyboardSimulator: Send + Sync {
 }
 
 /// Real OS implementation of `ClipboardBackend` backed by `arboard`.
+#[cfg(not(target_os = "android"))]
 pub struct OsClipboardBackend {
     clipboard: arboard::Clipboard,
 }
 
+#[cfg(not(target_os = "android"))]
 impl OsClipboardBackend {
     /// Initializes a connection to the platform clipboard (X11/Wayland on Linux, Win32 on Windows).
     pub fn new() -> Result<Self, InjectionError> {
@@ -58,6 +60,7 @@ impl OsClipboardBackend {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl ClipboardBackend for OsClipboardBackend {
     fn get_content(&mut self) -> Result<ClipboardContent, InjectionError> {
         if let Ok(text) = self.clipboard.get_text() {
@@ -108,11 +111,42 @@ impl ClipboardBackend for OsClipboardBackend {
     }
 }
 
+#[cfg(target_os = "android")]
+pub struct OsClipboardBackend;
+
+#[cfg(target_os = "android")]
+impl OsClipboardBackend {
+    pub fn new() -> Result<Self, InjectionError> {
+        Err(InjectionError::Clipboard(
+            "Clipboard injection unsupported on Android; use AndroidImeInjector".to_string(),
+        ))
+    }
+}
+
+#[cfg(target_os = "android")]
+impl ClipboardBackend for OsClipboardBackend {
+    fn get_content(&mut self) -> Result<ClipboardContent, InjectionError> {
+        Ok(ClipboardContent::Empty)
+    }
+
+    fn set_text(&mut self, _text: &str) -> Result<(), InjectionError> {
+        Err(InjectionError::Clipboard(
+            "Clipboard injection unsupported on Android".to_string(),
+        ))
+    }
+
+    fn restore_content(&mut self, _content: ClipboardContent) -> Result<(), InjectionError> {
+        Ok(())
+    }
+}
+
 /// Real OS implementation of `KeyboardSimulator` backed by `enigo`.
+#[cfg(not(target_os = "android"))]
 pub struct OsKeyboardSimulator {
     enigo: enigo::Enigo,
 }
 
+#[cfg(not(target_os = "android"))]
 impl OsKeyboardSimulator {
     pub fn new() -> Result<Self, InjectionError> {
         let enigo = enigo::Enigo::new(&enigo::Settings::default()).map_err(|e| {
@@ -146,6 +180,7 @@ impl OsKeyboardSimulator {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl KeyboardSimulator for OsKeyboardSimulator {
     fn simulate_paste(&mut self, shortcut: PasteShortcut) -> Result<(), InjectionError> {
         use enigo::Key;
@@ -154,6 +189,27 @@ impl KeyboardSimulator for OsKeyboardSimulator {
             PasteShortcut::CtrlV => self.send_combo(Key::Control, Key::Unicode('v')),
             PasteShortcut::ShiftInsert => self.send_combo(Key::Shift, Key::Insert),
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub struct OsKeyboardSimulator;
+
+#[cfg(target_os = "android")]
+impl OsKeyboardSimulator {
+    pub fn new() -> Result<Self, InjectionError> {
+        Err(InjectionError::KeySimulation(
+            "Keyboard simulation unsupported on Android; use AndroidImeInjector".to_string(),
+        ))
+    }
+}
+
+#[cfg(target_os = "android")]
+impl KeyboardSimulator for OsKeyboardSimulator {
+    fn simulate_paste(&mut self, _shortcut: PasteShortcut) -> Result<(), InjectionError> {
+        Err(InjectionError::KeySimulation(
+            "Keyboard simulation unsupported on Android".to_string(),
+        ))
     }
 }
 

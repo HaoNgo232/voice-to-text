@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "Core dictation engine, audio capture, and speech recognition adapter"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 cpal = "0.15"
 hound = "3.5"
@@ -16,6 +19,9 @@ async-trait = "0.1"
 tracing = "0.1"
 uuid = { version = "1.26.1", features = ["v4", "serde"] }
 chrono = { version = "0.4.45", features = ["serde"] }
+jni = { version = "0.21", default-features = false }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.4", features = ["wayland-data-control"] }
 enigo = { version = "0.6", default-features = true }
 

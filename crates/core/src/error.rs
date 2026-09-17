@@ -84,6 +84,12 @@ pub enum InjectionError {
 
     #[error("Android accessibility bridge error: {0}")]
     AccessibilityBridge(String),
+
+    #[error("No active Android InputConnection")]
+    NoActiveInputConnection,
+
+    #[error("Android IME InputConnection error: {0}")]
+    InputConnectionFailed(String),
 }
 
 #[derive(Error, Debug)]

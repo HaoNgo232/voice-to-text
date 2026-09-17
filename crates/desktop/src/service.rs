@@ -863,7 +863,10 @@ mod tests {
         assert!(service.engine.lock().await.is_recording());
 
         // Call stop_and_transcribe explicitly
-        let res = service.stop_and_transcribe().await.expect("stop & transcribe");
+        let res = service
+            .stop_and_transcribe()
+            .await
+            .expect("stop & transcribe");
         assert_eq!(res, text);
         assert_eq!(injector.count(), 1);
         assert_eq!(injector.last_injected().as_deref(), Some(text));

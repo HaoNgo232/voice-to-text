@@ -244,3 +244,36 @@ async fn test_android_accessibility_injection_with_dictation_engine() {
     assert_eq!(records[0].strategy_used, AndroidInjectionStrategy::SetText);
     assert_eq!(records[0].target.class_name, "android.widget.EditText");
 }
+
+#[tokio::test]
+async fn test_android_ime_injection_with_dictation_engine() {
+    use voice_to_text_core::injector::{AndroidImeInjector, MockInputConnectionBridge};
+
+    let bridge = Arc::new(MockInputConnectionBridge::new());
+    let ime_injector = Arc::new(AndroidImeInjector::new(bridge.clone()));
+
+    let vietnamese_speech = "Bàn phím nhập liệu giọng nói trực tiếp qua InputConnection";
+    let (mut engine, _temp_cache) =
+        create_hermetic_test_engine(vietnamese_speech, ime_injector.clone());
+
+    // Record and finalize dictation session
+    engine.start_recording().expect("Start recording");
+    let transcript = engine
+        .stop_and_transcribe()
+        .await
+        .expect("Stop and transcribe");
+
+    assert_eq!(transcript, vietnamese_speech);
+
+    // Verify bridge committed text directly via commitText
+    let committed = bridge.committed();
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0].0, vietnamese_speech);
+    assert_eq!(committed[0].1, 1);
+    assert_eq!(bridge.last_committed().as_deref(), Some(vietnamese_speech));
+
+    // Also verify retry_last triggers commitText as well
+    let retried = engine.retry_last().await.expect("Retry last");
+    assert_eq!(retried, vietnamese_speech);
+    assert_eq!(bridge.committed().len(), 2);
+}

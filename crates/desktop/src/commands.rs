@@ -187,9 +187,10 @@ pub async fn cancel_dictation(
 
 /// Tauri IPC command to manually stop recording and transcribe audio (e.g. from floating indicator button).
 #[tauri::command]
-pub async fn stop_dictation(
-    service: State<'_, Arc<DesktopService>>,
-) -> Result<String, String> {
+pub async fn stop_dictation(service: State<'_, Arc<DesktopService>>) -> Result<String, String> {
     info!("Tauri command: stop_dictation invoked");
-    service.stop_and_transcribe().await.map_err(|err| err.to_string())
+    service
+        .stop_and_transcribe()
+        .await
+        .map_err(|err| err.to_string())
 }

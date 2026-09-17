@@ -4,8 +4,9 @@ pub mod in_memory;
 pub mod traits;
 
 pub use android::{
-    AccessibilityBridge, AccessibilityNodeTarget, AndroidAccessibilityInjector,
-    AndroidInjectionRecord, AndroidInjectionStrategy, MockAccessibilityBridge,
+    AccessibilityBridge, AccessibilityNodeTarget, AndroidAccessibilityInjector, AndroidImeInjector,
+    AndroidInjectionRecord, AndroidInjectionStrategy, InputConnectionBridge,
+    MockAccessibilityBridge, MockInputConnectionBridge,
 };
 pub use desktop::{
     ClipboardBackend, ClipboardContent, DesktopClipboardInjector, KeyboardSimulator,

@@ -18,12 +18,27 @@ pub const MENU_QUIT: &str = "quit";
 /// Clicking tray icon toggles the main window visibility.
 /// Clicking "Quit" terminates the daemon.
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
-    let open_settings =
-        MenuItem::with_id(app, MENU_OPEN_SETTINGS, "Cài đặt (Settings)", true, None::<&str>)?;
-    let view_history =
-        MenuItem::with_id(app, MENU_VIEW_HISTORY, "Lịch sử (History)", true, None::<&str>)?;
-    let cancel_dictation =
-        MenuItem::with_id(app, MENU_CANCEL_DICTATION, "Tắt phiên âm (Cancel)", true, None::<&str>)?;
+    let open_settings = MenuItem::with_id(
+        app,
+        MENU_OPEN_SETTINGS,
+        "Cài đặt (Settings)",
+        true,
+        None::<&str>,
+    )?;
+    let view_history = MenuItem::with_id(
+        app,
+        MENU_VIEW_HISTORY,
+        "Lịch sử (History)",
+        true,
+        None::<&str>,
+    )?;
+    let cancel_dictation = MenuItem::with_id(
+        app,
+        MENU_CANCEL_DICTATION,
+        "Tắt phiên âm (Cancel)",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "Thoát (Quit)", true, None::<&str>)?;
 
     let menu = Menu::with_items(
