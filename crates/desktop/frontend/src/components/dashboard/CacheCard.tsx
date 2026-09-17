@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Database, Trash2, Loader2, Check } from 'lucide-react';
+import { DatabaseIcon, TrashIcon, UpdateIcon, CheckIcon } from '../icons';
 import { safeInvoke } from '../../utils/ipc';
 import type { CacheStatsDto, PurgeStatsDto } from '../../types';
 
@@ -34,7 +34,7 @@ export const CacheCard: React.FC<CacheCardProps> = ({ stats, onPurgeSuccess }) =
     <div className="settings-card">
       <div className="settings-card-header">
         <div className="card-title">
-          <Database size={14} />
+          <DatabaseIcon width={14} height={14} />
           <span>Bộ nhớ đệm âm thanh (Audio Buffer Cache)</span>
         </div>
 
@@ -44,7 +44,7 @@ export const CacheCard: React.FC<CacheCardProps> = ({ stats, onPurgeSuccess }) =
       </div>
 
       <p className="card-desc">
-        Tất cả các bản thu âm được lưu tạm thời ({fileCount} files) để hỗ trợ tính năng Thử lại khi mất mạng và tự động xóa sau 24 giờ.
+        Tất cả Audio Buffer được lưu tạm thời ({fileCount} files) để hỗ trợ tính năng Thử lại khi mất mạng và tự động dọn dẹp theo Retention Policy (24 giờ).
       </p>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -54,7 +54,11 @@ export const CacheCard: React.FC<CacheCardProps> = ({ stats, onPurgeSuccess }) =
           onClick={handlePurge}
           disabled={isPurging}
         >
-          {isPurging ? <Loader2 size={12} className="spinner-icon" /> : <Trash2 size={12} />}
+          {isPurging ? (
+            <UpdateIcon width={12} height={12} className="spinner-icon" />
+          ) : (
+            <TrashIcon width={12} height={12} />
+          )}
           <span>{isPurging ? 'Đang dọn dẹp...' : 'Dọn dẹp bộ nhớ đệm (Purge Cache)'}</span>
         </button>
 
@@ -70,7 +74,7 @@ export const CacheCard: React.FC<CacheCardProps> = ({ stats, onPurgeSuccess }) =
                 : 'var(--pastel-green-text)',
             }}
           >
-            {!purgeResult.startsWith('Lỗi') && <Check size={12} />}
+            {!purgeResult.startsWith('Lỗi') && <CheckIcon width={12} height={12} />}
             {purgeResult}
           </span>
         )}

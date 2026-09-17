@@ -1,5 +1,14 @@
 import React, { useState, useRef } from 'react';
-import { History, Clock, Play, Pause, Copy, Trash2, Check, Sparkles } from 'lucide-react';
+import {
+  CounterClockwiseClockIcon,
+  ClockIcon,
+  PlayIcon,
+  PauseIcon,
+  CopyIcon,
+  TrashIcon,
+  CheckIcon,
+  MagicWandIcon,
+} from '../icons';
 import { safeInvoke } from '../../utils/ipc';
 import type { HistoryItemDto } from '../../types';
 
@@ -35,7 +44,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
     try {
       const base64Data = await safeInvoke<string>('get_audio_data', { id });
       if (!base64Data) {
-        alert('Tệp âm thanh không khả dụng hoặc đã hết hạn lưu trữ 24 giờ.');
+        alert('Audio Buffer không khả dụng hoặc đã hết hạn theo Retention Policy (24 giờ).');
         return;
       }
 
@@ -51,14 +60,14 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
       audio.onerror = () => {
         setPlayingId(null);
         audioPlayerRef.current = null;
-        alert('Không thể phát tệp âm thanh này.');
+        alert('Không thể phát Audio Buffer này.');
       };
 
       await audio.play();
     } catch (err) {
       setPlayingId(null);
       audioPlayerRef.current = null;
-      alert(`Lỗi khi nạp âm thanh: ${String(err)}`);
+      alert(`Lỗi khi nạp Audio Buffer: ${String(err)}`);
     }
   };
 
@@ -73,7 +82,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa bản ghi này khỏi lịch sử?')) {
+    if (!window.confirm('Bạn có chắc chắn muốn xóa Dictation Session này khỏi lịch sử?')) {
       return;
     }
 
@@ -86,7 +95,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
       }
       onItemDeleted?.();
     } catch (err) {
-      alert(`Lỗi khi xóa bản ghi: ${String(err)}`);
+      alert(`Lỗi khi xóa Dictation Session: ${String(err)}`);
     }
   };
 
@@ -101,13 +110,13 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
     <section className="window-card history-panel" id="historySection">
       <div className="window-header">
         <div className="window-title">
-          <History size={14} />
+          <CounterClockwiseClockIcon width={14} height={14} />
           <span>Lịch sử nhận diện giọng nói</span>
         </div>
 
         <div className="history-header-actions">
           <span className="tag">
-            <span>{items.length} bản ghi</span>
+            <span>{items.length} Dictation Session{items.length === 1 ? '' : 's'}</span>
           </span>
         </div>
       </div>
@@ -115,10 +124,10 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
       <div className="history-list" id="historyList">
         {items.length === 0 ? (
           <div className="history-empty-state">
-            <Sparkles size={24} color="var(--text-muted)" />
-            <p>Chưa có phiên đọc nào được ghi nhận.</p>
+            <MagicWandIcon width={24} height={24} color="var(--text-muted)" />
+            <p>Chưa có Dictation Session nào được ghi nhận.</p>
             <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              Nhấn tổ hợp phím tắt của bạn và bắt đầu nói để tạo bản ghi đầu tiên.
+              Nhấn tổ hợp phím tắt của bạn và bắt đầu nói để tạo Dictation Session đầu tiên.
             </p>
           </div>
         ) : (
@@ -133,7 +142,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
               <article className="history-item" key={item.id}>
                 <div className="history-top">
                   <div className="history-time">
-                    <Clock size={12} />
+                    <ClockIcon width={12} height={12} />
                     <span>{item.timestamp_formatted || item.timestamp}</span>
                   </div>
 
@@ -154,10 +163,14 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                       <button
                         type="button"
                         className="btn-play"
-                        title={isPlaying ? 'Dừng phát' : 'Nghe lại bản thu buffer'}
+                        title={isPlaying ? 'Dừng phát' : 'Nghe lại Audio Buffer'}
                         onClick={() => handlePlayAudio(item.id)}
                       >
-                        {isPlaying ? <Pause size={10} /> : <Play size={10} fill="currentColor" />}
+                        {isPlaying ? (
+                          <PauseIcon width={10} height={10} />
+                        ) : (
+                          <PlayIcon width={10} height={10} />
+                        )}
                       </button>
 
                       <div className="mini-waveform">
@@ -180,7 +193,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                     </div>
                   ) : (
                     <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      (Audio đã dọn sạch / hết hạn 24h)
+                      (Audio Buffer đã hết hạn theo Retention Policy)
                     </span>
                   )}
 
@@ -193,12 +206,12 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                     >
                       {isCopied ? (
                         <>
-                          <Check size={12} color="var(--pastel-green-text)" />
+                          <CheckIcon width={12} height={12} color="var(--pastel-green-text)" />
                           <span style={{ color: 'var(--pastel-green-text)' }}>Đã chép!</span>
                         </>
                       ) : (
                         <>
-                          <Copy size={12} />
+                          <CopyIcon width={12} height={12} />
                           <span>Sao chép</span>
                         </>
                       )}
@@ -208,9 +221,9 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                       type="button"
                       className="btn-tool danger"
                       onClick={() => handleDelete(item.id)}
-                      title="Xóa bản ghi khỏi lịch sử"
+                      title="Xóa Dictation Session khỏi lịch sử"
                     >
-                      <Trash2 size={12} />
+                      <TrashIcon width={12} height={12} />
                     </button>
                   </div>
                 </div>

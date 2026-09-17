@@ -1,10 +1,12 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn, type EventCallback } from '@tauri-apps/api/event';
 
-const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export function isTauriContext(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
 
 export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (isTauri) {
+  if (isTauriContext()) {
     return await tauriInvoke<T>(cmd, args);
   }
   console.log(`[Tauri Mock Invoke] ${cmd}`, args);
@@ -50,7 +52,7 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>)
 }
 
 export async function safeListen<T>(event: string, callback: EventCallback<T>): Promise<UnlistenFn> {
-  if (isTauri) {
+  if (isTauriContext()) {
     return await tauriListen<T>(event, callback);
   }
   console.log(`[Tauri Mock Listen] Attached listener for ${event}`);

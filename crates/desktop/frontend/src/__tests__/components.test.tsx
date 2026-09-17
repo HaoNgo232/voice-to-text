@@ -1,0 +1,209 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { HotkeyBadges } from '../components/common/HotkeyBadges';
+import { DictationPill } from '../components/indicator/DictationPill';
+import { RetryToast } from '../components/indicator/RetryToast';
+import { ApiKeySettingsCard } from '../components/dashboard/ApiKeySettingsCard';
+import * as ipcModule from '../utils/ipc';
+import type { ErrorPayload } from '../types';
+
+vi.mock('../utils/ipc', () => ({
+  safeInvoke: vi.fn(),
+  safeListen: vi.fn().mockResolvedValue(() => {}),
+}));
+
+describe('Frontend Components Unit Tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe('HotkeyBadges', () => {
+    it('renders keys separated by + signs with uppercase text', () => {
+      const { container } = render(<HotkeyBadges hotkey="ctrl+shift+space" />);
+      const kbds = container.querySelectorAll('kbd');
+      expect(kbds.length).toBe(3);
+      expect(kbds[0].textContent).toBe('CTRL');
+      expect(kbds[1].textContent).toBe('Shift');
+      expect(kbds[2].textContent).toBe('Space');
+    });
+  });
+
+  describe('DictationPill Semantic States & Styles', () => {
+    it('renders state-idle when idle', () => {
+      const { container } = render(
+        <DictationPill state="Idle" secondsElapsed={0} hotkey="ctrl+space" />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-idle');
+      expect(screen.getByText('Sẵn sàng')).toBeInTheDocument();
+    });
+
+    it('renders state-sessionactive with timer and waveform when session is active', () => {
+      const { container } = render(
+        <DictationPill state="SessionActive" secondsElapsed={65} />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-sessionactive');
+      expect(screen.getByText('Đang nghe...')).toBeInTheDocument();
+      expect(screen.getByText('01:05')).toBeInTheDocument();
+      expect(container.querySelector('.pill-waveform')).toBeInTheDocument();
+    });
+
+    it('renders state-transcribing when transcribing', () => {
+      const { container } = render(
+        <DictationPill state="Transcribing" secondsElapsed={0} />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-transcribing');
+      expect(screen.getByText('Groq Whisper...')).toBeInTheDocument();
+      expect(screen.getByText('Đang giải mã âm thanh')).toBeInTheDocument();
+    });
+
+    it('renders state-success with latency', () => {
+      const { container } = render(
+        <DictationPill state="Success" secondsElapsed={0} latencyMs={280} />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-success');
+      expect(screen.getByText('Đã chèn văn bản!')).toBeInTheDocument();
+      expect(screen.getByText('280ms latency')).toBeInTheDocument();
+    });
+
+    it('renders state-error class (NOT state-idle) on Error state', () => {
+      const { container } = render(
+        <DictationPill state="Error" secondsElapsed={0} hotkey="ctrl+space" />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-error');
+      expect(pill).not.toHaveClass('state-idle');
+      expect(screen.getByText('Lỗi phiên âm')).toBeInTheDocument();
+    });
+  });
+
+  describe('RetryToast with ErrorPayload Data Clump refactoring', () => {
+    const mockError: ErrorPayload = {
+      error_message: 'Mất kết nối tới máy chủ Groq Whisper',
+      buffer_duration_sec: 4.8,
+      partial_transcript: 'Xin chào các bạn',
+    };
+
+    it('renders error message and buffer duration correctly', () => {
+      render(
+        <RetryToast
+          error={mockError}
+          onRetry={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(/Mất kết nối tới máy chủ Groq Whisper/)).toBeInTheDocument();
+      expect(screen.getByText(/Audio Buffer \(4.8s\)/)).toBeInTheDocument();
+    });
+
+    it('triggers onRetry when retry button is clicked', () => {
+      const onRetry = vi.fn();
+      render(
+        <RetryToast
+          error={mockError}
+          onRetry={onRetry}
+          onClose={vi.fn()}
+        />
+      );
+
+      fireEvent.click(screen.getByText('Thử lại (Retry)'));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it('copies error log to clipboard on copy click', async () => {
+      const writeSpy = vi.spyOn(navigator.clipboard, 'writeText');
+      render(
+        <RetryToast
+          error={mockError}
+          onRetry={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
+
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Sao chép log'));
+      });
+      expect(writeSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Mất kết nối tới máy chủ Groq Whisper')
+      );
+    });
+
+    it('triggers onClose when close icon is clicked', () => {
+      const onClose = vi.fn();
+      render(
+        <RetryToast
+          error={mockError}
+          onRetry={vi.fn()}
+          onClose={onClose}
+        />
+      );
+
+      fireEvent.click(screen.getByLabelText('Đóng thông báo'));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('ApiKeySettingsCard View vs Edit mode toggle', () => {
+    it('starts in View Mode displaying masked key and Chỉnh sửa button', () => {
+      render(<ApiKeySettingsCard initialKey="gsk_1234567890abcdef" />);
+
+      // Should be masked
+      expect(screen.getByText(/gsk_.*cdef/)).toBeInTheDocument();
+      expect(screen.getByText('Chỉnh sửa')).toBeInTheDocument();
+      // Should not show raw input in View mode
+      expect(screen.queryByPlaceholderText('gsk_...')).not.toBeInTheDocument();
+    });
+
+    it('switches to Edit Mode when clicking Chỉnh sửa and reverts on Hủy', () => {
+      render(<ApiKeySettingsCard initialKey="gsk_1234567890abcdef" />);
+
+      // Switch to Edit Mode
+      fireEvent.click(screen.getByText('Chỉnh sửa'));
+      const input = screen.getByPlaceholderText('gsk_...') as HTMLInputElement;
+      expect(input).toBeInTheDocument();
+      expect(input.value).toBe('gsk_1234567890abcdef');
+      expect(screen.getByText('Lưu khóa')).toBeInTheDocument();
+      expect(screen.getByText('Hủy')).toBeInTheDocument();
+
+      // Modify and click Cancel
+      fireEvent.change(input, { target: { value: 'gsk_modified' } });
+      fireEvent.click(screen.getByText('Hủy'));
+
+      // Back to View Mode with original key preserved
+      expect(screen.queryByPlaceholderText('gsk_...')).not.toBeInTheDocument();
+      expect(screen.getByText('Chỉnh sửa')).toBeInTheDocument();
+    });
+
+    it('saves updated key and returns to View Mode', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue(undefined);
+      const onKeySaved = vi.fn();
+
+      render(
+        <ApiKeySettingsCard initialKey="gsk_initial12345678" onKeySaved={onKeySaved} />
+      );
+
+      fireEvent.click(screen.getByText('Chỉnh sửa'));
+      const input = screen.getByPlaceholderText('gsk_...');
+      fireEvent.change(input, { target: { value: 'gsk_updated99999999' } });
+
+      fireEvent.click(screen.getByText('Lưu khóa'));
+
+      await waitFor(() => {
+        expect(ipcModule.safeInvoke).toHaveBeenCalledWith('save_api_key', {
+          apiKey: 'gsk_updated99999999',
+        });
+      });
+
+      expect(onKeySaved).toHaveBeenCalledWith('gsk_updated99999999');
+
+      // Returns to View mode with updated key
+      await waitFor(() => {
+        expect(screen.getByText('Chỉnh sửa')).toBeInTheDocument();
+      });
+    });
+  });
+});

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic } from 'lucide-react';
+import { MicIcon } from '../icons';
 
 interface HeaderProps {
   statusText?: string;
@@ -13,7 +13,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="desktop-system-bar">
       <div className="sys-brand">
-        <Mic size={16} />
+        <MicIcon width={16} height={16} />
         <span>Voice-to-Text Desktop</span>
       </div>
 

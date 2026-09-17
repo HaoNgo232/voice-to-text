@@ -1,21 +1,29 @@
 import React, { useState } from 'react';
-import { AlertCircle, X, RotateCcw, Copy, Check } from 'lucide-react';
+import {
+  ExclamationTriangleIcon,
+  Cross2Icon,
+  ReloadIcon,
+  CopyIcon,
+  CheckIcon,
+} from '../icons';
+import type { ErrorPayload } from '../../types';
 
 interface RetryToastProps {
-  errorMessage: string;
-  bufferDurationSec?: number;
-  partialTranscript?: string;
+  error: ErrorPayload;
   onRetry: () => void;
   onClose: () => void;
 }
 
 export const RetryToast: React.FC<RetryToastProps> = ({
-  errorMessage,
-  bufferDurationSec,
-  partialTranscript,
+  error,
   onRetry,
   onClose,
 }) => {
+  const {
+    error_message: errorMessage,
+    buffer_duration_sec: bufferDurationSec,
+    partial_transcript: partialTranscript,
+  } = error;
   const [copied, setCopied] = useState(false);
 
   const handleCopyLog = async () => {
@@ -47,7 +55,7 @@ export const RetryToast: React.FC<RetryToastProps> = ({
     <div className="retry-toast show" role="alert">
       <div className="toast-header">
         <div className="toast-tag">
-          <AlertCircle size={12} strokeWidth={2.5} />
+          <ExclamationTriangleIcon width={12} height={12} />
           <span>Lỗi phiên âm</span>
         </div>
         <button
@@ -57,7 +65,7 @@ export const RetryToast: React.FC<RetryToastProps> = ({
           title="Đóng thông báo"
           aria-label="Đóng thông báo"
         >
-          <X size={14} />
+          <Cross2Icon width={14} height={14} />
         </button>
       </div>
 
@@ -70,12 +78,12 @@ export const RetryToast: React.FC<RetryToastProps> = ({
             <br />
           </>
         ) : null}
-        <strong>Audio buffer{bufferText}</strong> đã được giữ an toàn trong cache. Bạn không cần nói lại.
+        <strong>Audio Buffer{bufferText}</strong> đã được giữ an toàn trong cache. Bạn không cần nói lại.
       </p>
 
       <div className="toast-actions">
         <button type="button" className="btn-retry" onClick={onRetry}>
-          <RotateCcw size={12} strokeWidth={2.5} />
+          <ReloadIcon width={12} height={12} />
           <span>Thử lại (Retry)</span>
         </button>
         <button
@@ -86,12 +94,12 @@ export const RetryToast: React.FC<RetryToastProps> = ({
         >
           {copied ? (
             <>
-              <Check size={12} color="var(--pastel-green-text)" />
+              <CheckIcon width={12} height={12} color="var(--pastel-green-text)" />
               <span style={{ color: 'var(--pastel-green-text)' }}>Đã sao chép!</span>
             </>
           ) : (
             <>
-              <Copy size={12} />
+              <CopyIcon width={12} height={12} />
               <span>Sao chép log</span>
             </>
           )}

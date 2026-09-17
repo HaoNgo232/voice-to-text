@@ -166,6 +166,22 @@
   opacity: 0.95;
 }
 
+.dictation-pill.state-sessionactive {
+  border-color: var(--pastel-green-border);
+}
+
+.dictation-pill.state-transcribing {
+  border-color: var(--pastel-blue-border);
+}
+
+.dictation-pill.state-success {
+  border-color: var(--pastel-green-border);
+}
+
+.dictation-pill.state-error {
+  border-color: var(--pastel-red-border);
+}
+
 .pill-icon-box {
   width: 28px;
   height: 28px;
@@ -180,20 +196,37 @@
 }
 
 .dictation-pill.state-sessionactive .pill-icon-box {
-  background: var(--pastel-red-bg);
-  color: var(--pastel-red-text);
-  border-color: var(--pastel-red-border);
+  background: var(--pastel-green-bg);
+  color: var(--pastel-green-text);
+  border-color: var(--pastel-green-border);
+  animation: activePulse 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes activePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 101, 56, 0.25);
+  }
+  100% {
+    box-shadow: 0 0 0 4px rgba(52, 101, 56, 0.05);
+  }
 }
 
 .dictation-pill.state-transcribing .pill-icon-box {
-  background: var(--bg-surface-elevated);
-  color: var(--text-primary);
+  background: var(--pastel-blue-bg);
+  color: var(--pastel-blue-text);
+  border-color: var(--pastel-blue-border);
 }
 
 .dictation-pill.state-success .pill-icon-box {
   background: var(--pastel-green-bg);
   color: var(--pastel-green-text);
   border-color: var(--pastel-green-border);
+}
+
+.dictation-pill.state-error .pill-icon-box {
+  background: var(--pastel-red-bg);
+  color: var(--pastel-red-text);
+  border-color: var(--pastel-red-border);
 }
 
 .pill-content {

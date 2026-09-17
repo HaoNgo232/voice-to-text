@@ -2,15 +2,13 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { DictationPill } from './DictationPill';
 import { RetryToast } from './RetryToast';
 import { safeInvoke, safeListen } from '../../utils/ipc';
-import type { DictationEventPayload, DictationStateName } from '../../types';
+import type { DictationEventPayload, DictationStateName, ErrorPayload } from '../../types';
 
 export const IndicatorApp: React.FC = () => {
   const [state, setState] = useState<DictationStateName>('Idle');
   const [secondsElapsed, setSecondsElapsed] = useState(0);
   const [latencyMs, setLatencyMs] = useState<number | undefined>(undefined);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [bufferDurationSec, setBufferDurationSec] = useState<number | undefined>(undefined);
-  const [partialTranscript, setPartialTranscript] = useState<string | undefined>(undefined);
+  const [errorPayload, setErrorPayload] = useState<ErrorPayload | null>(null);
   const [hotkey, setHotkey] = useState('Ctrl+Space');
   const [showToast, setShowToast] = useState(false);
 
@@ -63,12 +61,14 @@ export const IndicatorApp: React.FC = () => {
       } else if (nextState === 'Error') {
         const payloadObj = 'payload' in eventPayload ? eventPayload.payload : undefined;
         const err = payloadObj?.error_message ?? eventPayload.error_message ?? 'Lỗi không xác định khi kết nối STT.';
-        const dur = payloadObj?.buffer_duration_sec ?? eventPayload.buffer_duration_sec;
+        const dur = payloadObj?.buffer_duration_sec ?? eventPayload.buffer_duration_sec ?? 0;
         const partial = payloadObj?.partial_transcript ?? eventPayload.partial_transcript;
 
-        setErrorMessage(err);
-        setBufferDurationSec(dur);
-        setPartialTranscript(partial);
+        setErrorPayload({
+          error_message: err,
+          buffer_duration_sec: dur,
+          partial_transcript: partial,
+        });
         setShowToast(true);
       }
     },
@@ -125,7 +125,7 @@ export const IndicatorApp: React.FC = () => {
         state: 'Error',
         payload: {
           error_message: String(err),
-          buffer_duration_sec: bufferDurationSec ?? 0,
+          buffer_duration_sec: errorPayload?.buffer_duration_sec ?? 0,
         },
       });
     }
@@ -138,11 +138,9 @@ export const IndicatorApp: React.FC = () => {
 
   return (
     <div className="pill-container">
-      {showToast && (
+      {showToast && errorPayload && (
         <RetryToast
-          errorMessage={errorMessage}
-          bufferDurationSec={bufferDurationSec}
-          partialTranscript={partialTranscript}
+          error={errorPayload}
           onRetry={handleRetry}
           onClose={handleCloseToast}
         />

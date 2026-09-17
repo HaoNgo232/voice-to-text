@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sliders } from 'lucide-react';
+import { MixerHorizontalIcon } from '../icons';
 import { safeInvoke } from '../../utils/ipc';
 import type { ActivationMode } from '../../types';
 
@@ -26,7 +26,7 @@ export const ActivationModeCard: React.FC<ActivationModeCardProps> = ({
       case 'auto_hybrid':
         return 'Tự động phân biệt: Nhấn phím nhanh (<350ms) để bật/tắt (Toggle), hoặc giữ phím liên tục khi nói rồi nhả (Push-to-Talk).';
       case 'push_to_talk':
-        return 'Âm thanh chỉ được thu âm khi bạn đang giữ phím tắt. Nhả phím để ngay lập tức kết thúc và chèn văn bản.';
+        return 'Dictation Session chỉ kích hoạt khi bạn đang giữ phím tắt. Nhả phím để ngay lập tức kết thúc và chèn văn bản.';
       case 'toggle':
         return 'Bấm phím tắt một lần để bắt đầu lắng nghe, bấm lại lần nữa để kết thúc và gửi phiên âm.';
     }
@@ -36,7 +36,7 @@ export const ActivationModeCard: React.FC<ActivationModeCardProps> = ({
     <div className="settings-card">
       <div className="settings-card-header">
         <div className="card-title">
-          <Sliders size={14} />
+          <MixerHorizontalIcon width={14} height={14} />
           <span>Chế độ kích hoạt (Activation Mode)</span>
         </div>
       </div>

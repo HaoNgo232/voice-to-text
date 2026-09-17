@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Command, Check, Edit2, X, Loader2 } from 'lucide-react';
+import { KeyboardIcon, CheckIcon, Pencil1Icon, Cross2Icon, UpdateIcon } from '../icons';
+import { HotkeyBadges } from '../common/HotkeyBadges';
 import { safeInvoke } from '../../utils/ipc';
 
 interface HotkeySettingsCardProps {
@@ -22,22 +23,6 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
     setCurrentHotkey(initialHotkey);
     setCandidateHotkey(initialHotkey);
   }, [initialHotkey]);
-
-  const renderKbds = (shortcutStr: string) => {
-    const parts = shortcutStr.split('+').map((p) => p.trim()).filter(Boolean);
-    return parts.map((part, index) => {
-      const name =
-        part.length <= 4
-          ? part.toUpperCase()
-          : part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
-      return (
-        <React.Fragment key={part}>
-          {index > 0 && <span style={{ color: 'var(--text-secondary)', fontSize: '11px' }}>+</span>}
-          <kbd>{name}</kbd>
-        </React.Fragment>
-      );
-    });
-  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.preventDefault();
@@ -85,13 +70,13 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
     <div className="settings-card">
       <div className="settings-card-header">
         <div className="card-title">
-          <Command size={14} />
+          <KeyboardIcon width={14} height={14} />
           <span>Phím tắt kích hoạt toàn cục</span>
         </div>
 
         {successMsg && (
           <span className="tag tag-green">
-            <Check size={10} />
+            <CheckIcon width={10} height={10} />
             <span>{successMsg}</span>
           </span>
         )}
@@ -103,7 +88,7 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
 
       {!isEditing ? (
         <div className="hotkey-display">
-          <div className="hotkey-badges">{renderKbds(currentHotkey)}</div>
+          <HotkeyBadges hotkey={currentHotkey} className="hotkey-badges" />
 
           <button
             type="button"
@@ -114,7 +99,7 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
               setErrorMsg(null);
             }}
           >
-            <Edit2 size={12} />
+            <Pencil1Icon width={12} height={12} />
             <span>Gán lại phím</span>
           </button>
         </div>
@@ -136,7 +121,11 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
               onClick={handleApply}
               disabled={isSaving}
             >
-              {isSaving ? <Loader2 size={12} className="spinner-icon" /> : <Check size={12} />}
+              {isSaving ? (
+                <UpdateIcon width={12} height={12} className="spinner-icon" />
+              ) : (
+                <CheckIcon width={12} height={12} />
+              )}
               <span>Áp dụng</span>
             </button>
             <button
@@ -147,7 +136,7 @@ export const HotkeySettingsCard: React.FC<HotkeySettingsCardProps> = ({
                 setErrorMsg(null);
               }}
             >
-              <X size={12} />
+              <Cross2Icon width={12} height={12} />
               <span>Hủy</span>
             </button>
           </div>
