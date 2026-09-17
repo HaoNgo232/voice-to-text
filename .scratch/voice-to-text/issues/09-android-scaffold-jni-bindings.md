@@ -36,3 +36,11 @@
    - `VoiceInputMethodService.kt` and `MainActivity.kt` providing Voice IME UI and onboarding flow.
    - `VoiceToTextEngineTest.kt` passing 100% of unit tests in both Debug and Release.
    - Verified via `./gradlew test` (12 tests passed) and `./gradlew assembleDebug` (debug APK generated).
+
+4. **Code Review Findings Resolution (Commit 5f582a1)**:
+   - **Minimalist-ui Palette**: Replaced dark hardcoded styling with warm monochrome design system: Warm Bone `#F7F6F3` background, White `#FFFFFF` surface card with `#EAEAEA` border, Off-black `#111111` primary text, Muted Gray `#787774` secondary text, and stateful mic button (idle `#111111`, recording `#FDEBEC` / `#9F2F2D`).
+   - **Vietnamese Localization**: Replaced all English fallback and status messages with Vietnamese across `VoiceToTextEngine.kt` ("Phiên âm thất bại", "Thử lại thất bại", "Engine chưa được khởi tạo", "Chưa thu được âm thanh") and `VoiceInputMethodService.kt` ("Sẵn sàng", "Đang nghe...", "Đang xử lý...", "Đã chèn văn bản", "Lỗi: ...").
+   - **JNI Refactoring**: Extracted shared `return_jstring_result` helper function in `crates/core/src/android/jni_bridge.rs`, de-duplicating `stopAndTranscribe` and `retryLast`. Removed redundant `Java_com_voicetotext_android_VoiceToTextEngine_*` mirror bindings.
+   - **Dynamic API Key**: Replaced hardcoded `"mock"` key with dynamic resolution from `SharedPreferences` (`"voice_to_text_prefs"`, key `"groq_api_key"`), `GROQ_API_KEY` system environment, and added configuration UI in `MainActivity.kt`.
+   - **ADR 0003 Contract Conformance**: Implemented `shouldOfferSwitchingToNextInputMethod()` with fallback to `showInputMethodPicker()`, added `requestCursorUpdates(CURSOR_UPDATE_IMMEDIATE)` to `onStartInputView` and `commitTextToInput`, and simplified window token access.
+   - **Gradle Cargo NDK Integration**: Added `cargoBuild` Gradle task leveraging Gradle's `ExecOperations` to cross-compile `.so` binaries for `aarch64-linux-android` and `x86_64-linux-android` and deploy to `src/main/jniLibs`.

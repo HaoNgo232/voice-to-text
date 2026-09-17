@@ -83,10 +83,10 @@ class VoiceToTextEngine(
      */
     suspend fun startListening(): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
-            check(isInitialized) { "Engine not initialized. Call initialize() first." }
+            check(isInitialized) { "Engine chưa được khởi tạo" }
             val ok = bridge.startListening()
             if (!ok) {
-                error("Failed to start listening in native engine")
+                error("Không thể bật lắng nghe")
             }
             _state.value = EngineState.Listening
         }
@@ -105,14 +105,14 @@ class VoiceToTextEngine(
      */
     suspend fun stopAndTranscribe(): Result<String> = withContext(ioDispatcher) {
         runCatching {
-            check(isInitialized) { "Engine not initialized" }
+            check(isInitialized) { "Engine chưa được khởi tạo" }
             _state.value = EngineState.Transcribing
             val transcript = bridge.stopAndTranscribe()
-                ?: error("Native stopAndTranscribe returned null or threw an error")
+                ?: error("Chưa thu được âm thanh")
             _state.value = EngineState.Success(transcript)
             transcript
         }.onFailure { ex ->
-            _state.value = EngineState.Error(ex.message ?: "Transcription failed", canRetry = true)
+            _state.value = EngineState.Error(ex.message ?: "Phiên âm thất bại", canRetry = true)
         }
     }
 
@@ -121,14 +121,14 @@ class VoiceToTextEngine(
      */
     suspend fun retryLast(): Result<String> = withContext(ioDispatcher) {
         runCatching {
-            check(isInitialized) { "Engine not initialized" }
+            check(isInitialized) { "Engine chưa được khởi tạo" }
             _state.value = EngineState.Transcribing
             val transcript = bridge.retryLast()
-                ?: error("Native retryLast returned null or threw an error")
+                ?: error("Chưa thu được âm thanh")
             _state.value = EngineState.Success(transcript)
             transcript
         }.onFailure { ex ->
-            _state.value = EngineState.Error(ex.message ?: "Retry failed", canRetry = true)
+            _state.value = EngineState.Error(ex.message ?: "Thử lại thất bại", canRetry = true)
         }
     }
 
@@ -137,7 +137,7 @@ class VoiceToTextEngine(
      */
     suspend fun purgeCache(): Result<Long> = withContext(ioDispatcher) {
         runCatching {
-            check(isInitialized) { "Engine not initialized" }
+            check(isInitialized) { "Engine chưa được khởi tạo" }
             bridge.purgeCache()
         }
     }

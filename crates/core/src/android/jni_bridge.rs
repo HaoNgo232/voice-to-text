@@ -312,21 +312,17 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_writeAudio
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_stopAndTranscribe(
-    mut env: JNIEnv,
-    _class: JClass,
-) -> jstring {
-    match global_bridge().stop_and_transcribe() {
+fn return_jstring_result(env: &mut JNIEnv, result: Result<String, String>) -> jstring {
+    match result {
         Ok(text) => match env.new_string(text) {
             Ok(jstr) => jstr.into_raw(),
             Err(e) => {
-                error!("stopAndTranscribe JString creation error: {e}");
+                error!("JString creation error: {e}");
                 std::ptr::null_mut()
             }
         },
         Err(e) => {
-            error!("stopAndTranscribe failed: {e}");
+            error!("Operation failed: {e}");
             let _ = env.throw_new("java/lang/IllegalStateException", e);
             std::ptr::null_mut()
         }
@@ -334,24 +330,21 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_stopAndTra
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_stopAndTranscribe(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let result = global_bridge().stop_and_transcribe();
+    return_jstring_result(&mut env, result)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_retryLast(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    match global_bridge().retry_last() {
-        Ok(text) => match env.new_string(text) {
-            Ok(jstr) => jstr.into_raw(),
-            Err(e) => {
-                error!("retryLast JString creation error: {e}");
-                std::ptr::null_mut()
-            }
-        },
-        Err(e) => {
-            error!("retryLast failed: {e}");
-            let _ = env.throw_new("java/lang/IllegalStateException", e);
-            std::ptr::null_mut()
-        }
-    }
+    let result = global_bridge().retry_last();
+    return_jstring_result(&mut env, result)
 }
 
 #[no_mangle]
@@ -386,77 +379,6 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_destroyEng
     _class: JClass,
 ) {
     global_bridge().destroy_engine();
-}
-
-// -----------------------------------------------------------------------------
-// Mirror bindings for Java_com_voicetotext_android_VoiceToTextEngine
-// -----------------------------------------------------------------------------
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_initEngine(
-    env: JNIEnv,
-    class: JClass,
-    api_key: JString,
-    cache_dir: JString,
-) -> jboolean {
-    Java_com_voicetotext_android_VoiceToTextBridge_initEngine(env, class, api_key, cache_dir)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_startListening(
-    env: JNIEnv,
-    class: JClass,
-) -> jboolean {
-    Java_com_voicetotext_android_VoiceToTextBridge_startListening(env, class)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_writeAudioChunk(
-    env: JNIEnv,
-    class: JClass,
-    pcm_bytes: JByteArray,
-) -> jboolean {
-    Java_com_voicetotext_android_VoiceToTextBridge_writeAudioChunk(env, class, pcm_bytes)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_stopAndTranscribe(
-    env: JNIEnv,
-    class: JClass,
-) -> jstring {
-    Java_com_voicetotext_android_VoiceToTextBridge_stopAndTranscribe(env, class)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_retryLast(
-    env: JNIEnv,
-    class: JClass,
-) -> jstring {
-    Java_com_voicetotext_android_VoiceToTextBridge_retryLast(env, class)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_purgeCache(
-    env: JNIEnv,
-    class: JClass,
-) -> jlong {
-    Java_com_voicetotext_android_VoiceToTextBridge_purgeCache(env, class)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_isListening(
-    env: JNIEnv,
-    class: JClass,
-) -> jboolean {
-    Java_com_voicetotext_android_VoiceToTextBridge_isListening(env, class)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_voicetotext_android_VoiceToTextEngine_destroyEngine(
-    env: JNIEnv,
-    class: JClass,
-) {
-    Java_com_voicetotext_android_VoiceToTextBridge_destroyEngine(env, class);
 }
 
 #[cfg(test)]

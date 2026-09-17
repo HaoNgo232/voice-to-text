@@ -62,3 +62,53 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 }
+
+/**
+ * Task: cargoBuild
+ * Builds the Rust shared library (libvoice_to_text_core.so) for target Android ABIs
+ * (arm64-v8a / aarch64-linux-android, x86_64 / x86_64-linux-android) using Cargo
+ * and copies the compiled .so artifacts into src/main/jniLibs/<abi>/.
+ *
+ * Requirements for executing this task:
+ * - Rust toolchain with targets installed:
+ *     rustup target add aarch64-linux-android x86_64-linux-android
+ * - Android NDK configured in .cargo/config.toml
+ */
+abstract class CargoBuildTask : DefaultTask() {
+    @get:javax.inject.Inject
+    abstract val execOperations: org.gradle.process.ExecOperations
+
+    @TaskAction
+    fun build() {
+        val rootDir = project.rootDir.parentFile
+        val targets = listOf(
+            "aarch64-linux-android" to "arm64-v8a",
+            "x86_64-linux-android" to "x86_64"
+        )
+
+        for ((rustTarget, androidAbi) in targets) {
+            println("Building Rust core for $rustTarget ($androidAbi)...")
+            execOperations.exec {
+                workingDir = rootDir
+                commandLine("cargo", "build", "--package", "voice-to-text-core", "--target", rustTarget)
+            }.assertNormalExitValue()
+
+            val sourceSo = File(rootDir, "target/$rustTarget/debug/libvoice_to_text_core.so")
+            val destDir = File(project.projectDir, "src/main/jniLibs/$androidAbi")
+            destDir.mkdirs()
+            val destSo = File(destDir, "libvoice_to_text_core.so")
+            if (sourceSo.exists()) {
+                sourceSo.copyTo(destSo, overwrite = true)
+                println("Copied $sourceSo -> $destSo")
+            } else {
+                throw GradleException("Built library not found at $sourceSo")
+            }
+        }
+    }
+}
+
+tasks.register<CargoBuildTask>("cargoBuild") {
+    group = "build"
+    description = "Compiles Rust voice-to-text-core shared library for Android ABIs and copies .so files into src/main/jniLibs."
+}
+
