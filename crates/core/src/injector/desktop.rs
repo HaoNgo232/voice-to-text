@@ -59,16 +59,18 @@ impl OsClipboardBackend {
 
 impl ClipboardBackend for OsClipboardBackend {
     fn get_content(&mut self) -> Result<ClipboardContent, InjectionError> {
-        if let Ok(text) = self.clipboard.get_text() {
-            Ok(ClipboardContent::Text(text))
-        } else if let Ok(img) = self.clipboard.get_image() {
-            Ok(ClipboardContent::Image {
-                width: img.width,
-                height: img.height,
-                bytes: img.bytes.into_owned(),
-            })
-        } else {
-            Ok(ClipboardContent::Empty)
+        match self.clipboard.get_text() {
+            Ok(text) => Ok(ClipboardContent::Text(text)),
+            Err(arboard::Error::ContentNotAvailable) => match self.clipboard.get_image() {
+                Ok(img) => Ok(ClipboardContent::Image {
+                    width: img.width,
+                    height: img.height,
+                    bytes: img.bytes.into_owned(),
+                }),
+                Err(arboard::Error::ContentNotAvailable) => Ok(ClipboardContent::Empty),
+                Err(e) => Err(InjectionError::Clipboard(format!("Failed to read clipboard image: {e}"))),
+            },
+            Err(e) => Err(InjectionError::Clipboard(format!("Failed to read clipboard text: {e}"))),
         }
     }
 
@@ -108,47 +110,37 @@ pub struct OsKeyboardSimulator {
 }
 
 impl OsKeyboardSimulator {
-    /// Initializes keyboard event simulation through OS input hooks.
     pub fn new() -> Result<Self, InjectionError> {
         let enigo = enigo::Enigo::new(&enigo::Settings::default())
-            .map_err(|e| InjectionError::KeySimulation(format!("Failed to initialize keyboard simulator: {e}")))?;
+            .map_err(|e| InjectionError::KeySimulation(format!("Failed to initialize Enigo: {e}")))?;
         Ok(Self { enigo })
+    }
+
+    fn send_combo(&mut self, modifier: enigo::Key, target: enigo::Key) -> Result<(), InjectionError> {
+        use enigo::{Direction, Keyboard};
+
+        self.enigo
+            .key(modifier, Direction::Press)
+            .map_err(|e| InjectionError::KeySimulation(format!("Failed to press modifier key: {e}")))?;
+
+        let click_res = self.enigo.key(target, Direction::Click);
+
+        // Guarantee modifier key is released even if click fails
+        let release_res = self.enigo.key(modifier, Direction::Release);
+
+        click_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to click key: {e}")))?;
+        release_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to release modifier key: {e}")))?;
+        Ok(())
     }
 }
 
 impl KeyboardSimulator for OsKeyboardSimulator {
     fn simulate_paste(&mut self, shortcut: PasteShortcut) -> Result<(), InjectionError> {
-        use enigo::{Direction, Key, Keyboard};
+        use enigo::Key;
 
         match shortcut {
-            PasteShortcut::CtrlV => {
-                self.enigo
-                    .key(Key::Control, Direction::Press)
-                    .map_err(|e| InjectionError::KeySimulation(format!("Failed to press Control: {e}")))?;
-
-                let click_res = self.enigo.key(Key::Unicode('v'), Direction::Click);
-
-                // Guarantee Control modifier key is released even if click fails
-                let release_res = self.enigo.key(Key::Control, Direction::Release);
-
-                click_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to click 'v': {e}")))?;
-                release_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to release Control: {e}")))?;
-                Ok(())
-            }
-            PasteShortcut::ShiftInsert => {
-                self.enigo
-                    .key(Key::Shift, Direction::Press)
-                    .map_err(|e| InjectionError::KeySimulation(format!("Failed to press Shift: {e}")))?;
-
-                let click_res = self.enigo.key(Key::Insert, Direction::Click);
-
-                // Guarantee Shift modifier key is released even if click fails
-                let release_res = self.enigo.key(Key::Shift, Direction::Release);
-
-                click_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to click Insert: {e}")))?;
-                release_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to release Shift: {e}")))?;
-                Ok(())
-            }
+            PasteShortcut::CtrlV => self.send_combo(Key::Control, Key::Unicode('v')),
+            PasteShortcut::ShiftInsert => self.send_combo(Key::Shift, Key::Insert),
         }
     }
 }

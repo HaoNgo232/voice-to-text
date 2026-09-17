@@ -70,9 +70,6 @@ pub enum InjectionError {
     #[error("Clipboard restore error: {0}")]
     Restore(String),
 
-    #[error("Injected text is empty")]
-    EmptyText,
-
     #[error("Simulated injection error: {0}")]
     SimulationError(String),
 }
