@@ -80,42 +80,67 @@ sudo apt-get install -y \
 
 ---
 
-## Quickstart
+## Command Cheat Sheet (Batch Copy & Paste)
 
-### 1. Clone the Repository
+Chạy tất cả các lệnh dưới đây từ **thư mục gốc (root)** của dự án:
+
+### 1. Cài đặt môi trường (Chạy lần đầu)
 ```bash
-git clone https://github.com/your-username/voice-to-text.git
-cd voice-to-text
+sudo apt-get update && sudo apt-get install -y \
+  libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+  build-essential curl wget && \
+  cd crates/desktop/frontend && bun install && cd ../../..
 ```
 
-### 2. Install Frontend Dependencies
-```bash
-cd crates/desktop/frontend && bun install && cd ../../..
-```
-
-### 3. Run Development Mode (Vite HMR + Rust Desktop)
-Chạy trực tiếp từ thư mục gốc dự án:
+### 2. Chạy chế độ Phát triển (Dev Mode + Hot Reload)
+Tự động kích hoạt Vite dev server tại cổng 5173 và khởi chạy ứng dụng desktop Rust với HMR:
 ```bash
 bun run dev
 ```
-*(Lệnh này tự động khởi động Vite dev server tại cổng 5173 và chạy Rust desktop app với Hot Module Reloading).*
 
-### 4. Package for Release (Build & Bundle)
-Đóng gói bộ cài đặt Linux (`.deb` và `.AppImage`) ngay từ thư mục gốc:
+### 3. Đóng gói bộ cài đặt phát hành (`.deb` & `.AppImage`)
+Tự động build tối ưu frontend, biên dịch Rust release và tạo 2 gói installer:
 ```bash
 bun run build
 ```
-Các gói thành phẩm sau khi đóng gói:
-- **Gói Debian/Ubuntu:** `target/release/bundle/deb/VoiceToText_0.1.0_amd64.deb`
-- **Gói AppImage:** `target/release/bundle/appimage/VoiceToText_0.1.0_amd64.AppImage`
+> **Thành phẩm sau khi đóng gói:**
+> - Gói cài Debian/Ubuntu: `target/release/bundle/deb/VoiceToText_0.1.0_amd64.deb`
+> - Gói di động AppImage: `target/release/bundle/appimage/VoiceToText_0.1.0_amd64.AppImage`
 
-*(Hoặc nếu chỉ cần file binary độc lập: `bun run build:binary` -> file `./target/release/voice-to-text-desktop`)*
+### 4. Build & Chạy file nhị phân độc lập (Standalone Release)
+Biên dịch file thực thi đã nhúng toàn bộ HTML/CSS/JS (chạy không cần web server hay cài đặt):
+```bash
+bun run build:binary && ./target/release/voice-to-text-desktop
+```
 
-Once launched:
-1. The app icon will appear in your system tray.
-2. Left-click the tray icon to open **Cài đặt & Lịch sử** (Settings & History).
-3. Enter your **Groq Cloud API Key** and click **Kiểm tra kết nối** (Test Connection).
-4. Focus any text field in your browser, terminal, or text editor and press **`Ctrl + Space`** to start dictating!
+### 5. Chạy toàn bộ Unit & Integration Tests
+Chạy 54 bài test Rust core/desktop + 28 bài test frontend Vitest:
+```bash
+bun run test
+```
+
+### 6. Kiểm tra chuẩn mã nguồn (Format & Lint)
+```bash
+cargo fmt --check && cargo clippy --all-targets -- -D warnings
+```
+
+### 7. Dọn dẹp cache & Build artifacts
+```bash
+cargo clean && rm -rf crates/desktop/frontend/dist target/release/bundle
+```
+
+---
+
+## Quickstart Guide
+
+1. Chạy ứng dụng bằng `bun run dev` (hoặc mở file binary `./target/release/voice-to-text-desktop`).
+2. Biểu tượng micro sẽ xuất hiện trên khay hệ thống (System Tray).
+3. Nhấp chuột trái vào khay hệ thống để mở **Cài đặt & Lịch sử** (Settings & History).
+4. Nhập **Groq Cloud API Key** của bạn và bấm **Kiểm tra kết nối** (Test Connection).
+5. Đặt con trỏ chuột vào bất kỳ ô nhập liệu nào (Browser, Terminal, VSCode, Slack...) và bấm phím tắt:
+   - **`Ctrl + Space`** để kích hoạt nhận diện giọng nói và tự động dán văn bản!
+   - Bấm **`Escape`** (hoặc nút Cancel trên indicator/tray) để hủy tức thì.
 
 ---
 
