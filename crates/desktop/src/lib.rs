@@ -22,7 +22,7 @@ use voice_to_text_core::recognizer::{GroqConfig, GroqWhisperAdapter};
 
 pub mod commands;
 
-pub use commands::retry_last_dictation;
+pub use commands::{hide_indicator_window, retry_last_dictation};
 
 pub fn build_production_engine() -> Result<DictationEngine, Box<dyn std::error::Error>> {
     let audio_source = Box::new(CpalAudioSource::new());
@@ -72,7 +72,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(service)
-        .invoke_handler(tauri::generate_handler![retry_last_dictation])
+        .invoke_handler(tauri::generate_handler![
+            retry_last_dictation,
+            hide_indicator_window
+        ])
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),

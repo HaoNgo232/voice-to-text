@@ -34,6 +34,24 @@ pub enum DictationState {
 
 pub type StateListener = Arc<dyn Fn(&DictationState) + Send + Sync + 'static>;
 
+/// Truncates a text snippet to `max_len` unicode characters, appending an ellipsis if truncated.
+pub fn truncate_snippet(text: &str, max_len: usize) -> String {
+    if text.chars().count() > max_len {
+        let s: String = text.chars().take(max_len).collect();
+        format!("{s}...")
+    } else {
+        text.to_string()
+    }
+}
+
+/// Extracts the audio duration in seconds from the engine's last audio buffer.
+pub fn extract_buffer_duration(engine: &DictationEngine) -> f32 {
+    engine
+        .last_audio()
+        .map(|b| b.duration_seconds())
+        .unwrap_or(0.0)
+}
+
 /// Desktop background service coordinating the global hotkey state machine,
 /// dictation session lifecycle, Groq transcription, and text injection.
 pub struct DesktopService {
@@ -77,6 +95,27 @@ impl DesktopService {
         for listener in listeners.iter() {
             listener(state);
         }
+    }
+
+    /// Dismisses the active dictation session, stopping audio capture if running,
+    /// resetting the activation state machine, and emitting `DictationState::Idle`.
+    pub async fn dismiss(&self) {
+        {
+            let mut sm = self.state_machine.lock().await;
+            sm.reset();
+        }
+        {
+            let mut engine = self.engine.lock().await;
+            if engine.is_recording() {
+                let _ = engine.stop_session();
+            }
+        }
+        self.emit_state(&DictationState::Idle).await;
+    }
+
+    /// Transitions the dictation session state back to Idle and emits `DictationState::Idle`.
+    pub async fn return_to_idle(&self) {
+        self.dismiss().await;
     }
 
     /// Returns a clone of the underlying DictationEngine handle.
@@ -135,12 +174,7 @@ impl DesktopService {
                     Ok(text) => {
                         let latency_ms = start_transcribe.elapsed().as_millis() as u64;
                         info!("Transcription and injection succeeded in {latency_ms}ms: '{text}'");
-                        let snippet = if text.chars().count() > 30 {
-                            let s: String = text.chars().take(30).collect();
-                            format!("{s}...")
-                        } else {
-                            text.clone()
-                        };
+                        let snippet = truncate_snippet(&text, 30);
                         self.emit_state(&DictationState::Success {
                             latency_ms,
                             transcript_snippet: snippet,
@@ -149,10 +183,7 @@ impl DesktopService {
                     }
                     Err(err) => {
                         error!("Transcription / injection failed: {err}");
-                        let duration = engine
-                            .last_audio()
-                            .map(|b| b.duration_seconds())
-                            .unwrap_or(0.0);
+                        let duration = extract_buffer_duration(&engine);
                         let mut sm = self.state_machine.lock().await;
                         sm.reset();
                         self.emit_state(&DictationState::Error {
@@ -180,12 +211,7 @@ impl DesktopService {
             Ok(text) => {
                 let latency_ms = start_retry.elapsed().as_millis() as u64;
                 info!("Retry succeeded in {latency_ms}ms: '{text}'");
-                let snippet = if text.chars().count() > 30 {
-                    let s: String = text.chars().take(30).collect();
-                    format!("{s}...")
-                } else {
-                    text.clone()
-                };
+                let snippet = truncate_snippet(&text, 30);
                 self.emit_state(&DictationState::Success {
                     latency_ms,
                     transcript_snippet: snippet,
@@ -195,10 +221,7 @@ impl DesktopService {
             }
             Err(err) => {
                 error!("Retry failed: {err}");
-                let duration = engine
-                    .last_audio()
-                    .map(|b| b.duration_seconds())
-                    .unwrap_or(0.0);
+                let duration = extract_buffer_duration(&engine);
                 self.emit_state(&DictationState::Error {
                     error_message: err.to_string(),
                     buffer_duration_sec: duration,
@@ -418,8 +441,7 @@ mod tests {
     async fn test_service_emits_error_and_retry_states() {
         let temp_dir = tempdir().expect("tempdir");
         let recognizer = Arc::new(FakeSpeechRecognizer::with_error("Kết nối timeout"));
-        let (service, _) =
-            create_test_service_with_recognizer(recognizer.clone(), temp_dir.path());
+        let (service, _) = create_test_service_with_recognizer(recognizer.clone(), temp_dir.path());
 
         let emitted_states = Arc::new(std::sync::Mutex::new(Vec::new()));
         let states_clone = emitted_states.clone();
@@ -467,5 +489,56 @@ mod tests {
             }
             other => panic!("Expected DictationState::Success, got {:?}", other),
         }
+    }
+
+    #[tokio::test]
+    async fn test_service_dismiss_and_return_to_idle() {
+        let temp_dir = tempdir().expect("tempdir");
+        let (service, _) = create_test_service("Hủy phiên làm việc", temp_dir.path());
+
+        let emitted_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let states_clone = emitted_states.clone();
+        service
+            .add_state_listener(Arc::new(move |state: &DictationState| {
+                states_clone.lock().unwrap().push(state.clone());
+            }))
+            .await;
+
+        let t0 = Instant::now();
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("press");
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::PressPending { pressed_at: t0 }
+        );
+
+        // Dismiss session
+        service.dismiss().await;
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::Idle
+        );
+
+        let states = emitted_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 2);
+        assert_eq!(states[0], DictationState::SessionActive);
+        assert_eq!(states[1], DictationState::Idle);
+
+        // return_to_idle also emits Idle
+        service.return_to_idle().await;
+        let states2 = emitted_states.lock().unwrap().clone();
+        assert_eq!(states2.len(), 3);
+        assert_eq!(states2[2], DictationState::Idle);
+    }
+
+    #[test]
+    fn test_truncate_snippet_logic() {
+        assert_eq!(truncate_snippet("Ngắn gọn", 10), "Ngắn gọn");
+        assert_eq!(
+            truncate_snippet("Một đoạn văn bản rất dài cần phải được rút gọn lại", 15),
+            "Một đoạn văn bả..."
+        );
     }
 }

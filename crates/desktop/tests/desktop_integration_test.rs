@@ -74,19 +74,23 @@ async fn test_desktop_dual_activation_push_to_talk_and_toggle() {
 async fn test_desktop_floating_indicator_state_machine_and_retry_toast() {
     let temp_dir = tempdir().expect("tempdir");
     let error_msg = "Không thể kết nối đến Groq API (503 Service Unavailable)";
-    let recognizer = Arc::new(voice_to_text_core::recognizer::FakeSpeechRecognizer::with_error(error_msg));
-    let (service, injector) = voice_to_text_desktop::test_utils::create_test_service_with_recognizer(
-        recognizer.clone(),
-        temp_dir.path(),
-    );
+    let recognizer =
+        Arc::new(voice_to_text_core::recognizer::FakeSpeechRecognizer::with_error(error_msg));
+    let (service, injector) =
+        voice_to_text_desktop::test_utils::create_test_service_with_recognizer(
+            recognizer.clone(),
+            temp_dir.path(),
+        );
 
     // Track DictationState transitions received by the floating indicator UI
     let recorded_states = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let states_sink = recorded_states.clone();
     service
-        .add_state_listener(std::sync::Arc::new(move |state: &voice_to_text_desktop::DictationState| {
-            states_sink.lock().unwrap().push(state.clone());
-        }))
+        .add_state_listener(std::sync::Arc::new(
+            move |state: &voice_to_text_desktop::DictationState| {
+                states_sink.lock().unwrap().push(state.clone());
+            },
+        ))
         .await;
 
     let t0 = Instant::now();
@@ -107,8 +111,14 @@ async fn test_desktop_floating_indicator_state_machine_and_retry_toast() {
     {
         let states = recorded_states.lock().unwrap().clone();
         assert_eq!(states.len(), 3);
-        assert_eq!(states[0], voice_to_text_desktop::DictationState::SessionActive);
-        assert_eq!(states[1], voice_to_text_desktop::DictationState::Transcribing);
+        assert_eq!(
+            states[0],
+            voice_to_text_desktop::DictationState::SessionActive
+        );
+        assert_eq!(
+            states[1],
+            voice_to_text_desktop::DictationState::Transcribing
+        );
         match &states[2] {
             voice_to_text_desktop::DictationState::Error {
                 error_message,
@@ -137,7 +147,10 @@ async fn test_desktop_floating_indicator_state_machine_and_retry_toast() {
     {
         let states = recorded_states.lock().unwrap().clone();
         assert_eq!(states.len(), 5);
-        assert_eq!(states[3], voice_to_text_desktop::DictationState::Transcribing);
+        assert_eq!(
+            states[3],
+            voice_to_text_desktop::DictationState::Transcribing
+        );
         match &states[4] {
             voice_to_text_desktop::DictationState::Success {
                 transcript_snippet, ..
@@ -146,5 +159,13 @@ async fn test_desktop_floating_indicator_state_machine_and_retry_toast() {
             }
             other => panic!("Expected Success state, got: {:?}", other),
         }
+    }
+
+    // 4. Indicator / Session returns to Idle upon dismissal
+    service.dismiss().await;
+    {
+        let states = recorded_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 6);
+        assert_eq!(states[5], voice_to_text_desktop::DictationState::Idle);
     }
 }
