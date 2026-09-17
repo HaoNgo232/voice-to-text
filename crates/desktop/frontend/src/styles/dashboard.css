@@ -76,6 +76,7 @@
   max-width: 1440px;
   margin: 0 auto;
   box-sizing: border-box;
+  padding: 28px 24px 32px !important;
 }
 
 /* Window Card */
@@ -192,6 +193,7 @@
 }
 
 .text-input {
+  position: relative;
   width: 100%;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
@@ -202,6 +204,38 @@
   font-size: 12px;
   letter-spacing: 0.02em;
   transition: border-color 0.15s, background 0.15s;
+}
+
+/* The reveal (eye) button is absolutely positioned inside the field, so a long
+   revealed API key can never push it around or spill out of the field. */
+.input-btn-right {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.input-btn-right:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+/* Key value inside the read-only field: truncate instead of overflowing. */
+.key-display {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .text-input:focus {
@@ -704,7 +738,7 @@
   .desktop-workspace {
     grid-template-columns: 1fr !important;
     overflow-y: visible !important;
-    padding: 16px 16px 36px !important;
+    padding: 24px 20px 36px !important;
     gap: 20px !important;
   }
 

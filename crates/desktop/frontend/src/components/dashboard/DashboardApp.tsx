@@ -77,7 +77,7 @@ export const DashboardApp: React.FC = () => {
     <div className="desktop-app-container w-full h-screen overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <Header statusText={apiKey ? 'Clipboard Paste Injection' : 'Chưa nhập API Key'} isOnline={!!apiKey} />
 
-      <main className="desktop-workspace w-full max-w-[1440px] mx-auto flex-1 min-h-0 p-4 sm:p-6 lg:p-7 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-5 sm:gap-6 overflow-y-auto lg:overflow-hidden items-start">
+      <main className="desktop-workspace w-full max-w-[1440px] mx-auto flex-1 min-h-0 pt-6 sm:pt-7 lg:pt-8 px-5 sm:px-6 lg:px-8 pb-6 sm:pb-7 lg:pb-8 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-5 sm:gap-6 overflow-y-auto lg:overflow-hidden items-start">
         {/* Left Column: Settings Panel */}
         <section className="window-card flex flex-col h-auto self-start" aria-label="Cấu hình Dictation">
           <div className="window-header flex items-center justify-between px-5 py-3.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] min-h-[46px]">

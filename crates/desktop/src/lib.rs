@@ -11,9 +11,9 @@ pub use activation::{
 };
 pub use commands::{
     cancel_dictation, delete_history_item, get_activation_mode, get_api_key, get_audio_data,
-    get_cache_stats, get_hotkey, get_transcription_history, hide_indicator_window, hide_main_window,
-    purge_cache, retry_last_dictation, save_api_key, set_activation_mode, set_hotkey,
-    stop_dictation, test_groq_connection,
+    get_cache_stats, get_hotkey, get_transcription_history, hide_indicator_window,
+    hide_main_window, purge_cache, retry_last_dictation, save_api_key, set_activation_mode,
+    set_hotkey, stop_dictation, test_groq_connection,
 };
 pub use service::{
     CacheStatsDto, ConnectionTestResult, DesktopService, DictationState, HistoryItemDto,
@@ -61,6 +61,31 @@ pub fn build_production_engine() -> Result<DictationEngine, Box<dyn std::error::
 
     let engine = DictationEngine::new(audio_source, recognizer).with_injector(injector);
     Ok(engine)
+}
+
+/// Anchors the floating dictation pill to the bottom-right corner of the primary
+/// monitor on startup (otherwise the WM drops the frameless overlay in the middle
+/// of the screen). The user can drag it anywhere afterwards; the position is kept.
+fn anchor_window_to_bottom_right(
+    pill: &tauri::WebviewWindow,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let (Some(monitor), size) = (pill.primary_monitor()?, pill.outer_size()?) {
+        const MARGIN: u32 = 12;
+        let monitor_pos = monitor.position();
+        let monitor_size = monitor.size();
+        let inset_x = monitor_size
+            .width
+            .saturating_sub(size.width)
+            .saturating_sub(MARGIN);
+        let inset_y = monitor_size
+            .height
+            .saturating_sub(size.height)
+            .saturating_sub(MARGIN);
+        let x = monitor_pos.x + inset_x as i32;
+        let y = monitor_pos.y + inset_y as i32;
+        pill.set_position(tauri::PhysicalPosition::new(x, y))?;
+    }
+    Ok(())
 }
 
 pub fn run() {
@@ -125,7 +150,9 @@ pub fn run() {
                         if shortcut == &escape_sc && event.state() == ShortcutState::Pressed {
                             let s = service_escape.clone();
                             tauri::async_runtime::spawn(async move {
-                                info!("Global Escape triggered: dismissing active dictation session");
+                                info!(
+                                    "Global Escape triggered: dismissing active dictation session"
+                                );
                                 s.dismiss().await;
                             });
                             return;
@@ -157,21 +184,8 @@ pub fn run() {
             // monitor on startup (otherwise the WM drops the frameless overlay in the middle
             // of the screen). The user can drag it anywhere afterwards; the position is kept.
             if let Some(pill) = app.get_webview_window("indicator") {
-                if let (Ok(Some(monitor)), Ok(size)) = (pill.primary_monitor(), pill.outer_size()) {
-                    const MARGIN: u32 = 12;
-                    let monitor_pos = monitor.position();
-                    let monitor_size = monitor.size();
-                    let inset_x = monitor_size
-                        .width
-                        .saturating_sub(size.width)
-                        .saturating_sub(MARGIN);
-                    let inset_y = monitor_size
-                        .height
-                        .saturating_sub(size.height)
-                        .saturating_sub(MARGIN);
-                    let x = monitor_pos.x + inset_x as i32;
-                    let y = monitor_pos.y + inset_y as i32;
-                    let _ = pill.set_position(tauri::PhysicalPosition::new(x, y));
+                if let Err(err) = anchor_window_to_bottom_right(&pill) {
+                    tracing::warn!("Failed to anchor indicator window to bottom-right: {err}");
                 }
             }
 

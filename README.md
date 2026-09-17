@@ -3,7 +3,7 @@
 > High-speed, low-latency cross-platform voice dictation system that automatically injects transcribed speech directly into focused input fields without stealing window focus.
 
 [![Rust Tests](https://img.shields.io/badge/Rust%20Tests-54%2F54%20passed-brightgreen.svg)](#development--testing)
-[![Frontend Tests](https://img.shields.io/badge/Vitest-28%2F28%20passed-brightgreen.svg)](#development--testing)
+[![Frontend Tests](https://img.shields.io/badge/Vitest-33%2F33%20passed-brightgreen.svg)](#development--testing)
 [![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2-blue.svg)](https://v2.tauri.app/)
 [![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite%20MPA-61dafb.svg)](https://react.dev/)
 [![STT Provider](https://img.shields.io/badge/STT%20Provider-Groq%20Cloud%20Whisper-orange.svg)](https://groq.com/)
@@ -164,7 +164,7 @@ Mọi lệnh bên dưới chạy từ **thư mục gốc repo** (nơi có `packa
 | **Chạy DEV (Hot Reload)** | `bun run dev` |
 | **Đóng gói phát hành (.deb, .AppImage)** | `bun run build` |
 | **Build file nhị phân độc lập** | `bun run build:binary` |
-| **Chạy toàn bộ 82 bài test (54 Rust + 28 Frontend)** | `bun run test` |
+| **Chạy toàn bộ 87 bài test (54 Rust + 33 Frontend)** | `bun run test` |
 
 Các quy trình nhiều bước được viết thành khối `bash` nhiều dòng thay vì nối bằng `&&`, để copy-paste và đọc đều rõ ràng:
 
@@ -231,7 +231,7 @@ cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 ```
 
-#### 2. Frontend Vitest & TypeScript Verification (28 tests)
+#### 2. Frontend Vitest & TypeScript Verification (33 tests)
 ```bash
 cd crates/desktop/frontend
 
@@ -280,7 +280,7 @@ Contributions are welcome! Please follow these steps:
 2. Adhere to the code standards:
    - Rust code must format cleanly (`cargo fmt --check`) and pass `cargo clippy --all-targets -- -D warnings`.
    - Frontend components must follow the `minimalist-ui` guidelines (off-black `#111111`, Warm Bone `#F7F6F3`, muted pastels, no generic thin-line icon libraries).
-3. Ensure all tests pass by running `bun run test` from the repository root (54 Rust tests + 28 frontend tests).
+3. Ensure all tests pass by running `bun run test` from the repository root (54 Rust tests + 33 frontend tests).
 4. Commit your changes with conventional commit messages (`feat: ...`, `fix: ...`).
 5. Open a Pull Request against `master`.
 

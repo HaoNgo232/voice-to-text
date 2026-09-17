@@ -82,8 +82,9 @@ export const DictationPill: React.FC<DictationPillProps> = ({
   }
 
   // Dragging the pill moves the whole overlay window, except when the user is
-  // interacting with one of the pill action buttons.
+  // interacting with one of the pill action buttons. Only primary (left) clicks start drag.
   const handleMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     if (!onDragStart) return;
     if ((event.target as HTMLElement).closest('button')) return;
     onDragStart();
@@ -117,6 +118,7 @@ export const DictationPill: React.FC<DictationPillProps> = ({
           <button
             type="button"
             className="pill-btn-action pill-btn-stop"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onStop();
@@ -132,6 +134,7 @@ export const DictationPill: React.FC<DictationPillProps> = ({
           <button
             type="button"
             className="pill-btn-action pill-btn-cancel"
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onCancel();

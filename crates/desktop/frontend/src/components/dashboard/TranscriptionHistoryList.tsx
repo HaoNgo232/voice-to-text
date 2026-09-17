@@ -22,9 +22,6 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
 }) => {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [targetInputValue, setTargetInputValue] = useState(
-    'Xin chào ban giám đốc, tôi gửi báo cáo tiến độ...'
-  );
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   const handlePlayAudio = async (id: string) => {
@@ -134,34 +131,6 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
             {items.length} phiên đã lưu
           </div>
         </div>
-      </div>
-
-      {/* Target App Banner & Test Input Field */}
-      <div className="target-app-banner bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] rounded-lg p-3.5 mx-4 sm:mx-5 mt-4 flex items-center justify-between flex-wrap gap-2">
-        <div>
-          <div className="target-title text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-              <path d="M7 15h10M7 9h4"></path>
-            </svg>
-            <span>Trường nhập liệu mẫu (Target Input Field)</span>
-          </div>
-          <div className="target-desc text-[11px] text-[var(--text-secondary)] mt-0.5">
-            Văn bản phiên âm được tự động dán thông qua cơ chế Clipboard Paste Injection.
-          </div>
-        </div>
-        <span className="tag tag-blue font-mono text-[10px]">Active Focus</span>
-      </div>
-
-      <div className="px-4 sm:px-5 mt-2.5 mb-2">
-        <textarea
-          id="targetSimInput"
-          rows={2}
-          className="target-input-sim w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--text-primary)] rounded-md px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] font-sans transition-all outline-none resize-none"
-          value={targetInputValue}
-          onChange={(e) => setTargetInputValue(e.target.value)}
-          placeholder="Bấm phím tắt hoặc nút Recording để chèn giọng nói vào đây..."
-        />
       </div>
 
       <div className="history-list flex-1 min-h-0 px-4 sm:px-5 pb-5 overflow-y-auto" id="historyList">

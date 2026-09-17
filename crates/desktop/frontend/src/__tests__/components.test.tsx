@@ -246,6 +246,24 @@ describe('Frontend Components Unit Tests', () => {
       expect(screen.queryByPlaceholderText('gsk_...')).not.toBeInTheDocument();
     });
 
+    it('toggles between masked and full API key without overflowing its field', () => {
+      const longKey = 'gsk_p2g9lkn7jq8GCfmB0m7YWgdyb3FYKLVU80TEsecVx9';
+      render(<ApiKeySettingsCard initialKey={longKey} />);
+
+      const masked = screen.getByText(/gsk_•+cVx9/);
+      expect(masked).toHaveClass('key-display');
+
+      // Reveal: the raw key renders on the truncating element and carries a title tooltip
+      fireEvent.click(screen.getByTitle('Hiện khóa API'));
+      const revealed = screen.getByText(longKey);
+      expect(revealed).toHaveClass('key-display');
+      expect(revealed).toHaveAttribute('title', longKey);
+
+      // Hide again
+      fireEvent.click(screen.getByTitle('Ẩn khóa API'));
+      expect(screen.getByText(/gsk_•+cVx9/)).toBeInTheDocument();
+    });
+
     it('switches to Edit Mode when clicking Chỉnh sửa and reverts on Hủy', () => {
       render(<ApiKeySettingsCard initialKey="gsk_1234567890abcdef" />);
 

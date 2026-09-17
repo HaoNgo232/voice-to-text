@@ -110,13 +110,18 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
 
       {!isEditing ? (
         /* View Mode */
-        <div>
+        <div className="flex flex-col gap-3.5">
           <div className="input-wrapper">
             <div
               className="text-input flex items-center justify-between cursor-pointer"
               onClick={() => setShowPassword(!showPassword)}
             >
-              <span className="font-mono text-xs">{showPassword ? apiKey : maskKey(apiKey)}</span>
+              <span
+                className="key-display font-mono text-xs"
+                title={showPassword ? apiKey : maskKey(apiKey)}
+              >
+                {showPassword ? apiKey : maskKey(apiKey)}
+              </span>
               <button
                 type="button"
                 className="input-btn-right"
@@ -135,7 +140,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
             </div>
           </div>
 
-          <div className="flex gap-2 items-center flex-wrap mt-2">
+          <div className="flex gap-2 items-center flex-wrap">
             <button
               type="button"
               className="btn-secondary"
@@ -166,7 +171,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
         </div>
       ) : (
         /* Edit Mode */
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3.5">
           <div className="input-wrapper">
             <input
               type={showPassword ? 'text' : 'password'}
@@ -244,10 +249,6 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
           </div>
         </div>
       )}
-
-      <span className="form-hint text-[11px] text-[var(--text-secondary)] mt-1 block">
-        Mô hình STT: <code>whisper-large-v3-turbo</code> (Độ trễ trung bình ~240ms)
-      </span>
     </div>
   );
 };

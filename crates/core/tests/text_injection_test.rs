@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tempfile::tempdir;
+
 use voice_to_text_core::audio::WavFileAudioSource;
 use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::error::{DictationError, InjectionError};
@@ -12,23 +14,42 @@ use voice_to_text_core::injector::{
 };
 use voice_to_text_core::recognizer::FakeSpeechRecognizer;
 
-#[tokio::test]
-async fn test_vietnamese_text_injection_with_in_memory_injector() {
+/// Creates an isolated, hermetic test DictationEngine backed by a temporary directory cache,
+/// avoiding pollution of the user's default Transcription History buffer.
+fn create_hermetic_test_engine(
+    canned_text: &str,
+    injector: Arc<dyn TextInjector>,
+) -> (DictationEngine, tempfile::TempDir) {
     let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("sample_16k_mono.wav");
 
-    let complex_vietnamese =
-        "Tiếng Việt hoàn chỉnh: Phở bò, bún chả, cà phê trứng và bánh mì Sài Gòn.";
-
     let audio_source =
         WavFileAudioSource::from_file(&fixture_path).expect("Failed to load WAV fixture");
-    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(complex_vietnamese));
+    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(canned_text));
+
+    // Hermetic storage: never use `DictationEngine::new`, whose default cache dir is
+    // `std::env::temp_dir()/voice_to_text_buffer` — the very directory the real daemon
+    // reads, so test transcripts would show up as fake rows in the user's
+    // Transcription History.
+    let temp_cache = tempdir().expect("temp cache dir");
+    let engine =
+        DictationEngine::with_cache_dir(Box::new(audio_source), recognizer, temp_cache.path())
+            .expect("engine")
+            .with_injector(injector);
+
+    (engine, temp_cache)
+}
+
+#[tokio::test]
+async fn test_vietnamese_text_injection_with_in_memory_injector() {
+    let complex_vietnamese =
+        "Tiếng Việt hoàn chỉnh: Phở bò, bún chả, cà phê trứng và bánh mì Sài Gòn.";
     let injector = Arc::new(InMemoryRecordingInjector::new());
 
-    let mut engine =
-        DictationEngine::new(Box::new(audio_source), recognizer).with_injector(injector.clone());
+    let (mut engine, _temp_cache) =
+        create_hermetic_test_engine(complex_vietnamese, injector.clone());
 
     // 1. Record and transcribe
     engine.start_recording().expect("Start recording");
@@ -158,22 +179,12 @@ async fn test_desktop_clipboard_shift_insert_shortcut_integration() {
 
 #[tokio::test]
 async fn test_injection_failure_preserves_audio_buffer_in_dictation_engine() {
-    let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("sample_16k_mono.wav");
-
-    let audio_source =
-        WavFileAudioSource::from_file(&fixture_path).expect("Failed to load WAV fixture");
-    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(
-        "Nội dung thử nghiệm",
-    ));
+    let canned_text = "Nội dung thử nghiệm";
     let injector = Arc::new(InMemoryRecordingInjector::with_error(
         "Wayland portal rejected paste",
     ));
 
-    let mut engine =
-        DictationEngine::new(Box::new(audio_source), recognizer).with_injector(injector.clone());
+    let (mut engine, _temp_cache) = create_hermetic_test_engine(canned_text, injector.clone());
 
     engine.start_recording().expect("Start recording");
     let result = engine.stop_and_transcribe().await;

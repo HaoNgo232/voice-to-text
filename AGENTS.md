@@ -8,7 +8,7 @@ Run from repo root unless noted. Install is required first: `bun install --cwd c
 
 | Task | Command |
 | :--- | :--- |
-| Everything (54 Rust + 32 Vitest) | `bun run test` |
+| Everything (54 Rust + 33 Vitest) | `bun run test` |
 | Dev (Vite HMR + Tauri app) | `bun run dev` |
 | Release bundles `.deb`/`.AppImage` | `bun run build` |
 | Standalone binary | `bun run build:binary` → `./target/release/voice-to-text-desktop` |
@@ -35,6 +35,7 @@ Focused verification:
 ## Testing conventions
 
 - Tests are hermetic: they inject `FakeSpeechRecognizer` + `WavFileAudioSource` / `InMemoryRecordingInjector` (`crates/desktop/src/test_utils.rs`). Never add tests needing a microphone, real audio device, or the Groq API.
+- **Never call `DictationEngine::new` (or `DictationEngine::new_with_injector`) from a test.** Its default cache dir is `std::env::temp_dir()/voice_to_text_buffer` — the same Transcription History the real daemon reads — so test transcripts show up in the shipped app as rows the user cannot get rid of. Use `DictationEngine::with_cache_dir(<tempdir>)` or `crate::test_utils::create_test_service`. Deviation here is invisible to `cargo test` and only shows up in the app.
 - Layout: unit tests inline next to code; integration tests in `crates/core/tests/*.rs` (fixtures in `tests/fixtures/`) and `crates/desktop/tests/desktop_integration_test.rs`.
 - Vitest tests are IPC contract tests (`src/__tests__/ipc.test.ts`, `components.test.tsx`, jsdom). They assert exact command names and argument shapes.
 - `crates/core/examples/record_and_transcribe.rs` is a manual tracer bullet (real mic + `GROQ_API_KEY`); it is not part of `cargo test`.
