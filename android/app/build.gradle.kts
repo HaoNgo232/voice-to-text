@@ -23,13 +23,21 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("release.jks")
-            storePassword = "voicetotext"
-            keyAlias = "voicetotext"
-            keyPassword = "voicetotext"
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
+            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: "release.jks"
+            val keystorePass = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "voicetotext"
+            val keyAliasName = System.getenv("ANDROID_KEY_ALIAS") ?: "voicetotext"
+            val keyPass = System.getenv("ANDROID_KEY_PASSWORD") ?: "voicetotext"
+
+            val keystoreFile = file(keystorePath)
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = keystorePass
+                keyAlias = keyAliasName
+                keyPassword = keyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
         }
     }
 
@@ -107,10 +115,12 @@ abstract class CargoBuildTask : DefaultTask() {
             println("Building Rust core for $rustTarget ($androidAbi)...")
             execOperations.exec {
                 workingDir = rootDir
-                commandLine("cargo", "build", "--package", "voice-to-text-core", "--target", rustTarget)
+                commandLine("cargo", "build", "--package", "voice-to-text-core", "--target", rustTarget, "--release")
             }.assertNormalExitValue()
 
-            val sourceSo = File(rootDir, "target/$rustTarget/debug/libvoice_to_text_core.so")
+            val releaseSo = File(rootDir, "target/$rustTarget/release/libvoice_to_text_core.so")
+            val debugSo = File(rootDir, "target/$rustTarget/debug/libvoice_to_text_core.so")
+            val sourceSo = if (releaseSo.exists()) releaseSo else debugSo
             val destDir = File(project.projectDir, "src/main/jniLibs/$androidAbi")
             destDir.mkdirs()
             val destSo = File(destDir, "libvoice_to_text_core.so")
@@ -118,7 +128,7 @@ abstract class CargoBuildTask : DefaultTask() {
                 sourceSo.copyTo(destSo, overwrite = true)
                 println("Copied $sourceSo -> $destSo")
             } else {
-                throw GradleException("Built library not found at $sourceSo")
+                throw GradleException("Built library not found at $releaseSo or $debugSo")
             }
         }
     }
