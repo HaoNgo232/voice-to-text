@@ -90,26 +90,26 @@ cd voice-to-text
 
 ### 2. Install Frontend Dependencies
 ```bash
-cd crates/desktop/frontend
-bun install
+cd crates/desktop/frontend && bun install && cd ../../..
 ```
 
-### 3. Run the Desktop Application (Development Mode)
+### 3. Run Development Mode (Vite HMR + Rust Desktop)
+Chạy trực tiếp từ thư mục gốc dự án:
 ```bash
-# Automatically launches Vite dev server + Rust desktop daemon with HMR
-bun run tauri dev
+bun run dev
 ```
-*(Alternatively, run `bun run dev` in one terminal and `cargo run -p voice-to-text-desktop` in another).*
+*(Lệnh này tự động khởi động Vite dev server tại cổng 5173 và chạy Rust desktop app với Hot Module Reloading).*
 
-### 4. Build & Run Standalone (Production Release)
+### 4. Package for Release (Build & Bundle)
+Đóng gói bộ cài đặt Linux (`.deb` và `.AppImage`) ngay từ thư mục gốc:
 ```bash
-# Build bundled installer (.deb, .AppImage)
-bun run tauri build
-
-# Or build standalone release binary
 bun run build
-cargo run --release -p voice-to-text-desktop
 ```
+Các gói thành phẩm sau khi đóng gói:
+- **Gói Debian/Ubuntu:** `target/release/bundle/deb/VoiceToText_0.1.0_amd64.deb`
+- **Gói AppImage:** `target/release/bundle/appimage/VoiceToText_0.1.0_amd64.AppImage`
+
+*(Hoặc nếu chỉ cần file binary độc lập: `bun run build:binary` -> file `./target/release/voice-to-text-desktop`)*
 
 Once launched:
 1. The app icon will appear in your system tray.

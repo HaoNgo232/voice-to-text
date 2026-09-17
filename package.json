@@ -1,0 +1,11 @@
+{
+  "name": "voice-to-text-workspace",
+  "private": true,
+  "scripts": {
+    "dev": "cd crates/desktop && ./frontend/node_modules/.bin/tauri dev",
+    "build": "cd crates/desktop && ./frontend/node_modules/.bin/tauri build",
+    "build:frontend": "cd crates/desktop/frontend && bun run build",
+    "build:binary": "cargo build --release -p voice-to-text-desktop",
+    "test": "cargo test --workspace && cd crates/desktop/frontend && bun run test"
+  }
+}
