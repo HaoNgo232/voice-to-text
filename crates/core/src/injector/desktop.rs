@@ -60,23 +60,19 @@ impl OsClipboardBackend {
 
 impl ClipboardBackend for OsClipboardBackend {
     fn get_content(&mut self) -> Result<ClipboardContent, InjectionError> {
-        match self.clipboard.get_text() {
-            Ok(text) => Ok(ClipboardContent::Text(text)),
-            Err(arboard::Error::ContentNotAvailable) => match self.clipboard.get_image() {
-                Ok(img) => Ok(ClipboardContent::Image {
-                    width: img.width,
-                    height: img.height,
-                    bytes: img.bytes.into_owned(),
-                }),
-                Err(arboard::Error::ContentNotAvailable) => Ok(ClipboardContent::Empty),
-                Err(e) => Err(InjectionError::Clipboard(format!(
-                    "Failed to read clipboard image: {e}"
-                ))),
-            },
-            Err(e) => Err(InjectionError::Clipboard(format!(
-                "Failed to read clipboard text: {e}"
-            ))),
+        if let Ok(text) = self.clipboard.get_text() {
+            return Ok(ClipboardContent::Text(text));
         }
+
+        if let Ok(img) = self.clipboard.get_image() {
+            return Ok(ClipboardContent::Image {
+                width: img.width,
+                height: img.height,
+                bytes: img.bytes.into_owned(),
+            });
+        }
+
+        Ok(ClipboardContent::Empty)
     }
 
     fn set_text(&mut self, text: &str) -> Result<(), InjectionError> {
