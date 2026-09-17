@@ -28,25 +28,28 @@ class WaveformView @JvmOverloads constructor(
     }
     private val barRect = RectF()
 
-    private var isRecording = false
+    private var isDictating = false
     private var phase = 0f
     private var animator: ValueAnimator? = null
     private var currentAmplitude: Float = 0.5f
 
     companion object {
-        private const val COLOR_IDLE = 0xFFDCDAD5.toInt() // Warm muted gray
-        private const val COLOR_RECORDING = 0xFF9F2F2D.toInt() // Pale Red accent text color
+        private const val COLOR_IDLE = 0xFFEAEAEA.toInt() // Minimalist border/muted gray
+        private const val COLOR_ACTIVE = 0xFF9F2F2D.toInt() // Minimalist pastel red accent
     }
 
     init {
         barPaints.color = COLOR_IDLE
     }
 
-    fun setRecording(recording: Boolean) {
-        if (isRecording == recording) return
-        isRecording = recording
-        if (recording) {
-            barPaints.color = COLOR_RECORDING
+    /**
+     * Activates or halts the waveform oscillation animation when a dictation session starts or ends.
+     */
+    fun setDictating(dictating: Boolean) {
+        if (isDictating == dictating) return
+        isDictating = dictating
+        if (dictating) {
+            barPaints.color = COLOR_ACTIVE
             startAnimation()
         } else {
             barPaints.color = COLOR_IDLE
@@ -55,12 +58,15 @@ class WaveformView @JvmOverloads constructor(
         invalidate()
     }
 
+    @Deprecated("Use setDictating instead", ReplaceWith("setDictating(recording)"))
+    fun setRecording(recording: Boolean) = setDictating(recording)
+
     /**
      * Updates amplitude scale (0.0 to 1.0) when audio samples arrive.
      */
     fun updateAmplitude(amp: Float) {
         currentAmplitude = amp.coerceIn(0.1f, 1.0f)
-        if (isRecording) {
+        if (isDictating) {
             invalidate()
         }
     }
@@ -105,7 +111,7 @@ class WaveformView @JvmOverloads constructor(
             val left = barSpacing + i * (barWidth + barSpacing)
             val right = left + barWidth
 
-            val halfHeight = if (isRecording) {
+            val halfHeight = if (isDictating) {
                 // Bell curve envelope centered at middle bar
                 val normX = (i - (barCount - 1) / 2f) / ((barCount - 1) / 2f)
                 val envelope = (1f - normX * normX * 0.65f).coerceIn(0.2f, 1f)

@@ -56,7 +56,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun createRoundedDrawable(
         bgColor: Int,
-        cornerRadiusDp: Float = 12f,
+        cornerRadiusDp: Float = 8f,
         strokeColor: Int? = null,
         strokeWidthDp: Int = 1
     ): GradientDrawable {
@@ -129,7 +129,7 @@ class MainActivity : AppCompatActivity() {
 
         permissionBtn = Button(this).apply {
             text = "Cấp quyền Micro (RECORD_AUDIO)"
-            background = createRoundedDrawable(COLOR_BUTTON_BG, 10f)
+            background = createRoundedDrawable(COLOR_BUTTON_BG, 8f)
             setTextColor(COLOR_BUTTON_TEXT)
             setOnClickListener {
                 ActivityCompat.requestPermissions(
@@ -172,7 +172,7 @@ class MainActivity : AppCompatActivity() {
 
         enableImeBtn = Button(this).apply {
             text = "Mở Cài đặt Bàn phím hệ thống"
-            background = createRoundedDrawable(COLOR_BUTTON_BG, 10f)
+            background = createRoundedDrawable(COLOR_BUTTON_BG, 8f)
             setTextColor(COLOR_BUTTON_TEXT)
             setOnClickListener {
                 val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
@@ -187,8 +187,8 @@ class MainActivity : AppCompatActivity() {
         step2Card.addView(spacerIme)
 
         switchImeBtn = Button(this).apply {
-            text = "🌐 Chọn Bàn phím / Thử nhanh"
-            background = createRoundedDrawable(COLOR_SURFACE, 10f, COLOR_BORDER, 1)
+            text = "Chọn Bàn phím / Thử nhanh"
+            background = createRoundedDrawable(COLOR_SURFACE, 8f, COLOR_BORDER, 1)
             setTextColor(COLOR_TEXT_PRIMARY)
             setOnClickListener {
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -263,7 +263,7 @@ class MainActivity : AppCompatActivity() {
 
         saveKeyBtn = Button(this).apply {
             text = "Lưu Khóa API Groq"
-            background = createRoundedDrawable(COLOR_BUTTON_BG, 10f)
+            background = createRoundedDrawable(COLOR_BUTTON_BG, 8f)
             setTextColor(COLOR_BUTTON_TEXT)
             setOnClickListener {
                 val key = apiKeyInput.text.toString().trim()
@@ -297,11 +297,11 @@ class MainActivity : AppCompatActivity() {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasMic) {
-            statusLabel.text = "Quyền Micro: Đã cấp ✅"
+            statusLabel.text = "Quyền Micro: [Đã cấp]"
             permissionBtn.isEnabled = false
-            permissionBtn.text = "Đã cấp quyền Micro ✅"
+            permissionBtn.text = "Quyền Micro: [Đã cấp]"
         } else {
-            statusLabel.text = "Quyền Micro: Chưa cấp ⚠️\nVui lòng cấp quyền micro để nhận diện giọng nói."
+            statusLabel.text = "Quyền Micro: [Chưa cấp]\nVui lòng cấp quyền micro để nhận diện giọng nói."
             permissionBtn.isEnabled = true
             permissionBtn.text = "Cấp quyền Micro (RECORD_AUDIO)"
         }
@@ -312,10 +312,10 @@ class MainActivity : AppCompatActivity() {
         val isImeActive = ImeStatusChecker.isImeEnabled(enabledList, packageName)
 
         if (isImeActive) {
-            imeStatusLabel.text = "Trạng thái: Đã kích hoạt bàn phím trong Cài đặt ✅"
+            imeStatusLabel.text = "Trạng thái: [Đã bật] Bàn phím trong Cài đặt"
             enableImeBtn.text = "Bàn phím đã bật (Nhấn để xem Cài đặt)"
         } else {
-            imeStatusLabel.text = "Trạng thái: Chưa bật bàn phím ⚠️\nVui lòng bấm nút bên dưới để bật Bàn phím Giọng nói."
+            imeStatusLabel.text = "Trạng thái: [Chưa bật] Bàn phím\nVui lòng bấm nút bên dưới để bật Bàn phím Giọng nói."
             enableImeBtn.text = "Bật Bàn phím trong Cài đặt"
         }
     }
@@ -329,7 +329,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 "********"
             }
-            apiKeyStatusLabel.text = "API Key: Đã lưu ($masked) ✅"
+            apiKeyStatusLabel.text = "API Key: [Đã lưu] ($masked)"
         } else {
             apiKeyStatusLabel.text = "Chưa cấu hình API Key (sử dụng chế độ mô phỏng)"
         }

@@ -54,6 +54,7 @@ class VoiceInputMethodService : InputMethodService() {
     private var timerJob: Job? = null
     private var sessionDurationSeconds: Long = 0L
     private var isErrorState: Boolean = false
+    private var isProcessing: Boolean = false
 
     private var activeApiKey: String = ""
 
@@ -69,16 +70,16 @@ class VoiceInputMethodService : InputMethodService() {
         private const val COLOR_TEXT_PRIMARY = 0xFF111111.toInt()
         private const val COLOR_TEXT_MUTED = 0xFF787774.toInt()
 
-        // Mic Button states
+        // Mic Button states adhering to minimalist-ui
         private const val COLOR_MIC_IDLE_BG = 0xFF111111.toInt()
         private const val COLOR_MIC_IDLE_TEXT = 0xFFFFFFFF.toInt()
-        private const val COLOR_MIC_RECORDING_BG = 0xFFFDEBEC.toInt()
-        private const val COLOR_MIC_RECORDING_TEXT = 0xFF9F2F2D.toInt()
+        private const val COLOR_MIC_ACTIVE_BG = 0xFFFDEBEC.toInt()
+        private const val COLOR_MIC_ACTIVE_TEXT = 0xFF9F2F2D.toInt()
     }
 
     private fun createRoundedDrawable(
         bgColor: Int,
-        cornerRadiusDp: Float = 20f,
+        cornerRadiusDp: Float = 8f,
         strokeColor: Int? = null,
         strokeWidthDp: Int = 1
     ): GradientDrawable {
@@ -152,12 +153,12 @@ class VoiceInputMethodService : InputMethodService() {
             )
         }
 
-        // Quick Switcher Button (🌐 Phím chính)
+        // Quick Switcher Button (Bàn phím chính)
         switchButton = Button(this).apply {
-            text = "🌐 Phím chính"
+            text = "Bàn phím chính"
             textSize = 13f
             setTextColor(COLOR_TEXT_PRIMARY)
-            background = createRoundedDrawable(COLOR_SURFACE, cornerRadiusDp = 16f, strokeColor = COLOR_BORDER, strokeWidthDp = 1)
+            background = createRoundedDrawable(COLOR_SURFACE, cornerRadiusDp = 8f, strokeColor = COLOR_BORDER, strokeWidthDp = 1)
             setPadding(dp12, dp8, dp12, dp8)
             setOnClickListener {
                 switchToPreviousKeyboard()
@@ -213,7 +214,7 @@ class VoiceInputMethodService : InputMethodService() {
                 handleMicTouchEvent(event)
             }
         }
-        updateMicButtonStyle(isRecording = false)
+        updateMicButtonStyle(isSessionActive = false)
         surfaceCard.addView(micButton)
 
         layout.addView(surfaceCard)
@@ -228,10 +229,11 @@ class VoiceInputMethodService : InputMethodService() {
         statusTextView?.text = "Sẵn sàng"
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.INVISIBLE
-        waveformView?.setRecording(false)
+        waveformView?.setDictating(false)
         isErrorState = false
+        isProcessing = false
         activationStateMachine.reset()
-        updateMicButtonStyle(isRecording = false)
+        updateMicButtonStyle(isSessionActive = false)
 
         // Re-read dynamic API key configuration in case user updated in MainActivity
         val currentKey = getApiKey()
@@ -252,6 +254,9 @@ class VoiceInputMethodService : InputMethodService() {
     private fun handleMicTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (isProcessing) {
+                    return true
+                }
                 if (isErrorState) {
                     retryLastTranscription()
                     return true
@@ -262,20 +267,18 @@ class VoiceInputMethodService : InputMethodService() {
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (isErrorState) {
-                    return true
-                }
                 val now = System.currentTimeMillis()
                 val action = activationStateMachine.onUp(now)
-                executeActivationAction(action)
+                if (!isProcessing && !isErrorState) {
+                    executeActivationAction(action)
+                }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (isErrorState) {
-                    return true
-                }
                 val action = activationStateMachine.onCancel()
-                executeActivationAction(action)
+                if (!isProcessing && !isErrorState) {
+                    executeActivationAction(action)
+                }
                 return true
             }
             else -> return false
@@ -285,7 +288,7 @@ class VoiceInputMethodService : InputMethodService() {
     private fun executeActivationAction(action: TouchAction) {
         when (action) {
             TouchAction.StartSession -> {
-                startRecordingSession()
+                startDictationSession()
             }
             TouchAction.StopAndTranscribe -> {
                 stopAndTranscribeSession()
@@ -296,20 +299,20 @@ class VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun startRecordingSession() {
+    private fun startDictationSession() {
         scope.launch {
             val started = engine.startListening()
             if (started.isSuccess) {
                 isErrorState = false
                 statusTextView?.text = "Đang nghe..."
-                updateMicButtonStyle(isRecording = true)
-                waveformView?.setRecording(true)
+                updateMicButtonStyle(isSessionActive = true)
+                waveformView?.setDictating(true)
                 startTimer()
             } else {
                 val errorMsg = started.exceptionOrNull()?.message ?: "Không thể bật ghi âm"
                 statusTextView?.text = "Lỗi: $errorMsg"
                 isErrorState = true
-                updateMicButtonStyle(isRecording = false, isError = true)
+                updateMicButtonStyle(isSessionActive = false, isError = true)
                 activationStateMachine.reset()
             }
         }
@@ -317,45 +320,58 @@ class VoiceInputMethodService : InputMethodService() {
 
     private fun stopAndTranscribeSession() {
         stopTimer()
-        waveformView?.setRecording(false)
-        scope.launch {
-            statusTextView?.text = "Đang xử lý..."
-            micButton?.text = "⏳ Đang xử lý..."
-            micButton?.isEnabled = false
-            val result = engine.stopAndTranscribe()
-            micButton?.isEnabled = true
-            result.onSuccess { transcript ->
-                commitTextToInput(transcript)
-                statusTextView?.text = "Đã chèn văn bản"
-                isErrorState = false
-                updateMicButtonStyle(isRecording = false)
-            }.onFailure { err ->
-                val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: "Chưa thu được âm thanh"
-                statusTextView?.text = "Lỗi: $errorMsg"
-                isErrorState = true
-                updateMicButtonStyle(isRecording = false, isError = true)
-            }
-        }
+        waveformView?.setDictating(false)
+        executeTranscriptionPipeline(
+            processingStatus = "Đang xử lý...",
+            action = { engine.stopAndTranscribe() },
+            fallbackError = "Chưa thu được âm thanh",
+            resetOnSuccess = false
+        )
     }
 
     private fun retryLastTranscription() {
+        executeTranscriptionPipeline(
+            processingStatus = "Đang xử lý lại...",
+            action = { engine.retryLast() },
+            fallbackError = "Thử lại không thành công",
+            resetOnSuccess = true
+        )
+    }
+
+    /**
+     * Unified transcription execution pipeline for both initial dictation stop and retry attempts.
+     *
+     * Critical for Touch gesture reliability:
+     * We deliberately do NOT set micButton.isEnabled = false during processing. Disabling the
+     * button mid-gesture causes Android's ViewGroup to cancel or consume MotionEvent.ACTION_UP,
+     * which leaves [ImeActivationStateMachine] stranded in ReleasePendingAfterStop state.
+     * Instead, [isProcessing] flag safely absorbs any redundant taps without breaking touch streams.
+     */
+    private fun executeTranscriptionPipeline(
+        processingStatus: String,
+        action: suspend () -> Result<String>,
+        fallbackError: String,
+        resetOnSuccess: Boolean
+    ) {
+        isProcessing = true
+        statusTextView?.text = processingStatus
+        micButton?.text = "Đang xử lý..."
         scope.launch {
-            statusTextView?.text = "Đang xử lý lại..."
-            micButton?.text = "⏳ Đang xử lý..."
-            micButton?.isEnabled = false
-            val result = engine.retryLast()
-            micButton?.isEnabled = true
+            val result = action()
+            isProcessing = false
             result.onSuccess { transcript ->
                 commitTextToInput(transcript)
                 statusTextView?.text = "Đã chèn văn bản"
                 isErrorState = false
-                activationStateMachine.reset()
-                updateMicButtonStyle(isRecording = false)
+                if (resetOnSuccess) {
+                    activationStateMachine.reset()
+                }
+                updateMicButtonStyle(isSessionActive = false)
             }.onFailure { err ->
-                val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: "Thử lại không thành công"
+                val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
                 statusTextView?.text = "Lỗi: $errorMsg"
                 isErrorState = true
-                updateMicButtonStyle(isRecording = false, isError = true)
+                updateMicButtonStyle(isSessionActive = false, isError = true)
             }
         }
     }
@@ -379,32 +395,31 @@ class VoiceInputMethodService : InputMethodService() {
         timerJob = null
     }
 
-    private fun updateMicButtonStyle(isRecording: Boolean, isError: Boolean = false) {
-        if (isRecording) {
-            micButton?.background = createRoundedDrawable(
-                COLOR_MIC_RECORDING_BG,
-                cornerRadiusDp = 24f,
-                strokeColor = COLOR_MIC_RECORDING_TEXT,
+    private fun updateMicButtonStyle(isSessionActive: Boolean, isError: Boolean = false) {
+        val bgColor = when {
+            isSessionActive || isError -> COLOR_MIC_ACTIVE_BG
+            else -> COLOR_MIC_IDLE_BG
+        }
+        val textColor = when {
+            isSessionActive || isError -> COLOR_MIC_ACTIVE_TEXT
+            else -> COLOR_MIC_IDLE_TEXT
+        }
+        val strokeColor = if (isSessionActive || isError) COLOR_MIC_ACTIVE_TEXT else null
+        val label = when {
+            isSessionActive -> "Dừng lại"
+            isError -> "Thử lại"
+            else -> "Bắt đầu nói"
+        }
+
+        micButton?.apply {
+            background = createRoundedDrawable(
+                bgColor = bgColor,
+                cornerRadiusDp = 8f,
+                strokeColor = strokeColor,
                 strokeWidthDp = 1
             )
-            micButton?.setTextColor(COLOR_MIC_RECORDING_TEXT)
-            micButton?.text = "⏹ Dừng lại"
-        } else if (isError) {
-            micButton?.background = createRoundedDrawable(
-                COLOR_MIC_RECORDING_BG,
-                cornerRadiusDp = 24f,
-                strokeColor = COLOR_MIC_RECORDING_TEXT,
-                strokeWidthDp = 1
-            )
-            micButton?.setTextColor(COLOR_MIC_RECORDING_TEXT)
-            micButton?.text = "🔄 Thử lại"
-        } else {
-            micButton?.background = createRoundedDrawable(
-                COLOR_MIC_IDLE_BG,
-                cornerRadiusDp = 24f
-            )
-            micButton?.setTextColor(COLOR_MIC_IDLE_TEXT)
-            micButton?.text = "🎤 Bắt đầu nói"
+            setTextColor(textColor)
+            text = label
         }
     }
 
@@ -433,24 +448,45 @@ class VoiceInputMethodService : InputMethodService() {
     /**
      * Instantly switches back to the user's primary keyboard (e.g. Gboard, Laban Key)
      * adhering to ADR-0003 §4 with graceful fallback to showInputMethodPicker.
+     *
+     * Compatibility note:
+     * - On Android P (API 28) and above: InputMethodService.switchToPreviousInputMethod()
+     *   is the official platform API. It securely switches directly to the previously active
+     *   IME without requiring the client to pass an explicit window token. We check
+     *   shouldOfferSwitchingToNextInputMethod() before attempting direct switch.
+     * - On Android pre-P (API < 28): InputMethodManager.switchToLastInputMethod(token)
+     *   is used, which explicitly requires the current IME window token.
+     * - Fallback: If direct switching fails (e.g. OEM ROM restrictions, missing history,
+     *   or SecurityException), we immediately fall back to InputMethodManager.showInputMethodPicker()
+     *   so the user is never stranded on the voice-only keyboard.
      */
     @Suppress("DEPRECATION")
     fun switchToPreviousKeyboard() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            if (shouldOfferSwitchingToNextInputMethod()) {
-                val switched = switchToPreviousInputMethod()
-                if (!switched) {
-                    imm?.showInputMethodPicker()
+            val switched = try {
+                if (shouldOfferSwitchingToNextInputMethod()) {
+                    switchToPreviousInputMethod()
+                } else {
+                    false
                 }
-            } else {
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to switch to previous input method via API 28+ API", e)
+                false
+            }
+            if (!switched) {
                 imm?.showInputMethodPicker()
             }
         } else {
             val token = getImeWindowToken()
-            val switched = if (token != null && imm != null) {
-                imm.switchToLastInputMethod(token)
-            } else {
+            val switched = try {
+                if (token != null && imm != null) {
+                    imm.switchToLastInputMethod(token)
+                } else {
+                    false
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to switch to last input method via pre-P API", e)
                 false
             }
             if (!switched) {
@@ -462,7 +498,7 @@ class VoiceInputMethodService : InputMethodService() {
     override fun onDestroy() {
         super.onDestroy()
         stopTimer()
-        waveformView?.setRecording(false)
+        waveformView?.setDictating(false)
         engine.destroy()
         scope.cancel()
         Log.i(TAG, "VoiceInputMethodService destroyed")

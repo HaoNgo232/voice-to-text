@@ -162,4 +162,33 @@ class ImeActivationStateMachineTest {
         assertEquals(TouchAction.StartSession, actNew)
         assertEquals(ImeActivationState.PressPending, sm.state)
     }
+
+    @Test
+    fun testConsecutiveToggleSessionsDoNotGetStuck() {
+        val t0 = 1000L
+
+        // Session 1: Tap to start
+        assertEquals(TouchAction.StartSession, sm.onDown(t0))
+        assertEquals(TouchAction.None, sm.onUp(t0 + 100L))
+        assertEquals(ImeActivationState.ToggleActive, sm.state)
+
+        // Session 1: Tap down to stop
+        assertEquals(TouchAction.StopAndTranscribe, sm.onDown(t0 + 2000L))
+        assertEquals(ImeActivationState.ReleasePendingAfterStop, sm.state)
+
+        // Session 1: Release up -> Must transition to Idle cleanly
+        assertEquals(TouchAction.None, sm.onUp(t0 + 2100L))
+        assertEquals(ImeActivationState.Idle, sm.state)
+        assertTrue(sm.isIdle)
+
+        // Session 2: Immediate new tap to start -> Must start without delay
+        val act2 = sm.onDown(t0 + 2200L)
+        assertEquals(TouchAction.StartSession, act2)
+        assertEquals(ImeActivationState.PressPending, sm.state)
+        assertTrue(sm.isSessionActive)
+
+        // Session 2: Quick release confirms ToggleActive
+        assertEquals(TouchAction.None, sm.onUp(t0 + 2250L))
+        assertEquals(ImeActivationState.ToggleActive, sm.state)
+    }
 }
