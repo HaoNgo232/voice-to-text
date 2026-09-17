@@ -1,5 +1,5 @@
-use async_trait::async_trait;
 use crate::error::InjectionError;
+use async_trait::async_trait;
 
 /// Core seam for text injection into active input fields across platforms.
 #[async_trait]

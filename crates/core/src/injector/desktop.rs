@@ -1,5 +1,5 @@
-use std::time::Duration;
 use async_trait::async_trait;
+use std::time::Duration;
 
 use crate::error::InjectionError;
 use crate::injector::traits::TextInjector;
@@ -51,8 +51,9 @@ pub struct OsClipboardBackend {
 impl OsClipboardBackend {
     /// Initializes a connection to the platform clipboard (X11/Wayland on Linux, Win32 on Windows).
     pub fn new() -> Result<Self, InjectionError> {
-        let clipboard = arboard::Clipboard::new()
-            .map_err(|e| InjectionError::Clipboard(format!("Failed to initialize system clipboard: {e}")))?;
+        let clipboard = arboard::Clipboard::new().map_err(|e| {
+            InjectionError::Clipboard(format!("Failed to initialize system clipboard: {e}"))
+        })?;
         Ok(Self { clipboard })
     }
 }
@@ -68,9 +69,13 @@ impl ClipboardBackend for OsClipboardBackend {
                     bytes: img.bytes.into_owned(),
                 }),
                 Err(arboard::Error::ContentNotAvailable) => Ok(ClipboardContent::Empty),
-                Err(e) => Err(InjectionError::Clipboard(format!("Failed to read clipboard image: {e}"))),
+                Err(e) => Err(InjectionError::Clipboard(format!(
+                    "Failed to read clipboard image: {e}"
+                ))),
             },
-            Err(e) => Err(InjectionError::Clipboard(format!("Failed to read clipboard text: {e}"))),
+            Err(e) => Err(InjectionError::Clipboard(format!(
+                "Failed to read clipboard text: {e}"
+            ))),
         }
     }
 
@@ -82,19 +87,22 @@ impl ClipboardBackend for OsClipboardBackend {
 
     fn restore_content(&mut self, content: ClipboardContent) -> Result<(), InjectionError> {
         match content {
-            ClipboardContent::Text(text) => self
-                .clipboard
-                .set_text(text)
-                .map_err(|e| InjectionError::Restore(format!("Failed to restore clipboard text: {e}"))),
-            ClipboardContent::Image { width, height, bytes } => {
+            ClipboardContent::Text(text) => self.clipboard.set_text(text).map_err(|e| {
+                InjectionError::Restore(format!("Failed to restore clipboard text: {e}"))
+            }),
+            ClipboardContent::Image {
+                width,
+                height,
+                bytes,
+            } => {
                 let img = arboard::ImageData {
                     width,
                     height,
                     bytes: std::borrow::Cow::Owned(bytes),
                 };
-                self.clipboard
-                    .set_image(img)
-                    .map_err(|e| InjectionError::Restore(format!("Failed to restore clipboard image: {e}")))
+                self.clipboard.set_image(img).map_err(|e| {
+                    InjectionError::Restore(format!("Failed to restore clipboard image: {e}"))
+                })
             }
             ClipboardContent::Empty => {
                 let _ = self.clipboard.clear();
@@ -111,25 +119,33 @@ pub struct OsKeyboardSimulator {
 
 impl OsKeyboardSimulator {
     pub fn new() -> Result<Self, InjectionError> {
-        let enigo = enigo::Enigo::new(&enigo::Settings::default())
-            .map_err(|e| InjectionError::KeySimulation(format!("Failed to initialize Enigo: {e}")))?;
+        let enigo = enigo::Enigo::new(&enigo::Settings::default()).map_err(|e| {
+            InjectionError::KeySimulation(format!("Failed to initialize Enigo: {e}"))
+        })?;
         Ok(Self { enigo })
     }
 
-    fn send_combo(&mut self, modifier: enigo::Key, target: enigo::Key) -> Result<(), InjectionError> {
+    fn send_combo(
+        &mut self,
+        modifier: enigo::Key,
+        target: enigo::Key,
+    ) -> Result<(), InjectionError> {
         use enigo::{Direction, Keyboard};
 
-        self.enigo
-            .key(modifier, Direction::Press)
-            .map_err(|e| InjectionError::KeySimulation(format!("Failed to press modifier key: {e}")))?;
+        self.enigo.key(modifier, Direction::Press).map_err(|e| {
+            InjectionError::KeySimulation(format!("Failed to press modifier key: {e}"))
+        })?;
 
         let click_res = self.enigo.key(target, Direction::Click);
 
         // Guarantee modifier key is released even if click fails
         let release_res = self.enigo.key(modifier, Direction::Release);
 
-        click_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to click key: {e}")))?;
-        release_res.map_err(|e| InjectionError::KeySimulation(format!("Failed to release modifier key: {e}")))?;
+        click_res
+            .map_err(|e| InjectionError::KeySimulation(format!("Failed to click key: {e}")))?;
+        release_res.map_err(|e| {
+            InjectionError::KeySimulation(format!("Failed to release modifier key: {e}"))
+        })?;
         Ok(())
     }
 }
@@ -280,7 +296,11 @@ pub mod mock {
 
         pub fn with_initial_image(width: usize, height: usize, bytes: Vec<u8>) -> Self {
             let state = MockClipboardState {
-                current: ClipboardContent::Image { width, height, bytes },
+                current: ClipboardContent::Image {
+                    width,
+                    height,
+                    bytes,
+                },
                 ..Default::default()
             };
             Self {
@@ -374,8 +394,12 @@ mod tests {
             PasteShortcut::CtrlV,
         );
 
-        let vietnamese_text = "Xin chào Việt Nam! Hệ thống chuyển giọng nói thành văn bản tiếng Việt.";
-        injector.inject(vietnamese_text).await.expect("Injection should succeed");
+        let vietnamese_text =
+            "Xin chào Việt Nam! Hệ thống chuyển giọng nói thành văn bản tiếng Việt.";
+        injector
+            .inject(vietnamese_text)
+            .await
+            .expect("Injection should succeed");
 
         // 1. Text was loaded into clipboard
         let set_calls = cb_state.lock().unwrap().set_text_calls.clone();
@@ -387,7 +411,10 @@ mod tests {
 
         // 3. User's initial clipboard content was safely restored
         let current_clipboard = cb_state.lock().unwrap().current.clone();
-        assert_eq!(current_clipboard, ClipboardContent::Text(initial_text.to_string()));
+        assert_eq!(
+            current_clipboard,
+            ClipboardContent::Text(initial_text.to_string())
+        );
     }
 
     #[tokio::test]
@@ -405,7 +432,10 @@ mod tests {
         );
 
         let transcript = "Đoạn dịch mới";
-        injector.inject(transcript).await.expect("Injection should succeed");
+        injector
+            .inject(transcript)
+            .await
+            .expect("Injection should succeed");
 
         // Clipboard is restored to the image!
         let current = cb_state.lock().unwrap().current.clone();
@@ -435,7 +465,9 @@ mod tests {
 
         let result = injector.inject("Text mới").await;
         assert!(result.is_err());
-        assert!(matches!(result, Err(InjectionError::KeySimulation(e)) if e == "Window focus lost"));
+        assert!(
+            matches!(result, Err(InjectionError::KeySimulation(e)) if e == "Window focus lost")
+        );
 
         // Crucial: Original clipboard was still restored even though paste failed!
         let current = cb_state.lock().unwrap().current.clone();

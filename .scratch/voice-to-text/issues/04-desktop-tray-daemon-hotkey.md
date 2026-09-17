@@ -4,11 +4,11 @@
 
 **Blocked by:** 02: Zero Re-speaking Resilience & 24h Audio Buffer, 03: Desktop Text Injection Adapter (Linux & Windows)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Initialize desktop app in headless/tray mode on launch without displaying the main window.
-- [ ] Implement system tray icon with context menu (Open Settings, View History, Quit).
-- [ ] Support auto-start on system boot via `tauri-plugin-autostart`.
-- [ ] Register global shortcut `Ctrl + Space` using `tauri-plugin-global-shortcut`.
-- [ ] Support dual activation mode: tap `Ctrl + Space` quickly to toggle listening; hold down `Ctrl + Space` to Push-to-Talk (auto-submits on key release).
-- [ ] Automatically inject transcribed text into the active input field upon dictation completion.
+- [x] Initialize desktop app in headless/tray mode on launch without displaying the main window.
+- [x] Implement system tray icon with context menu (Open Settings, View History, Quit).
+- [x] Support auto-start on system boot via `tauri-plugin-autostart`.
+- [x] Register global shortcut `Ctrl + Space` using `tauri-plugin-global-shortcut`.
+- [x] Support dual activation mode: tap `Ctrl + Space` quickly to toggle listening; hold down `Ctrl + Space` to Push-to-Talk (auto-submits on key release).
+- [x] Automatically inject transcribed text into the active input field upon dictation completion.

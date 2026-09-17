@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voice-to-Text - Desktop UI & Floating Dictation Pill</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #F7F6F3;
+      --bg-surface: #FFFFFF;
+      --bg-surface-elevated: #F9F9F8;
+      --bg-surface-hover: #F2F1EE;
+      
+      --border-subtle: #EAEAEA;
+      --border-light: rgba(0, 0, 0, 0.06);
+      --border-focus: #111111;
+      
+      --text-primary: #111111;
+      --text-secondary: #787774;
+      --text-muted: #9B9A97;
+
+      /* Muted Pastels */
+      --pastel-red-bg: #FDEBEC;
+      --pastel-red-text: #9F2F2D;
+      --pastel-red-border: #F7D7D9;
+
+      --pastel-blue-bg: #E1F3FE;
+      --pastel-blue-text: #1F6C9F;
+      --pastel-blue-border: #CEE7F7;
+
+      --pastel-green-bg: #EDF3EC;
+      --pastel-green-text: #346538;
+      --pastel-green-border: #D8E5D7;
+
+      --pastel-yellow-bg: #FBF3DB;
+      --pastel-yellow-text: #956400;
+      --pastel-yellow-border: #F1E5C6;
+
+      --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-serif: 'Newsreader', 'Playfair Display', serif;
+      --font-mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', monospace;
+
+      --shadow-soft: 0 2px 10px rgba(0, 0, 0, 0.03), 0 1px 2px rgba(0, 0, 0, 0.02);
+      --shadow-float: 0 4px 20px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Top simulated desktop environment bar */
+    .desktop-system-bar {
+      height: 40px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+    .sys-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+    .sys-brand svg {
+      color: var(--text-primary);
+    }
+    .sys-info {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 9999px;
+      background: var(--pastel-green-bg);
+      color: var(--pastel-green-text);
+      border: 1px solid var(--pastel-green-border);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+    }
+    .status-badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--pastel-green-text);
+    }
+
+    /* Main Desktop Workspace Area */
+    .desktop-workspace {
+      flex: 1;
+      padding: 28px 32px 100px;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 24px;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+      position: relative;
+    }
+
+    /* Tauri App Window Mockup */
+    .window-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-soft);
+      overflow: hidden;
+    }
+
+    .window-header {
+      padding: 12px 18px;
+      background: var(--bg-surface-elevated);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .window-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .window-title svg {
+      color: var(--text-secondary);
+    }
+    .window-controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .window-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #E5E5E3;
+      border: 1px solid rgba(0, 0, 0, 0.05);
+      transition: background 0.15s;
+    }
+    .window-dot.close { background: #FDEBEC; border-color: #F7D7D9; }
+    .window-dot.min { background: #FBF3DB; border-color: #F1E5C6; }
+    .window-dot.max { background: #EDF3EC; border-color: #D8E5D7; }
+
+    /* Settings Panel (Left Column) */
+    .settings-panel {
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .form-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .form-hint {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 400;
+      text-transform: none;
+      line-height: 1.4;
+    }
+    .form-hint code {
+      font-family: var(--font-mono);
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      padding: 1px 4px;
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--text-primary);
+    }
+
+    .input-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .text-input {
+      width: 100%;
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 9px 12px;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      letter-spacing: 0.02em;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .text-input:focus {
+      outline: none;
+      border-color: var(--text-primary);
+      background: #FFFFFF;
+    }
+    .input-btn-right {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      cursor: pointer;
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      border-radius: 4px;
+    }
+    .input-btn-right:hover {
+      color: var(--text-primary);
+      background: var(--bg-surface-hover);
+    }
+
+    /* Hotkey Box */
+    .hotkey-box {
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    kbd {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    /* Segmented Control */
+    .segmented-control {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--bg-surface-elevated);
+      padding: 3px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      gap: 3px;
+    }
+    .segment-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 7px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .segment-btn:hover {
+      color: var(--text-primary);
+    }
+    .segment-btn.active {
+      background: #111111;
+      color: #FFFFFF;
+      font-weight: 600;
+    }
+
+    /* Audio Buffer Cache Card */
+    .cache-card {
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .cache-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .cache-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+    .cache-size {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--pastel-blue-text);
+      background: var(--pastel-blue-bg);
+      border: 1px solid var(--pastel-blue-border);
+      padding: 2px 7px;
+      border-radius: 9999px;
+    }
+    .cache-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .btn-purge {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.15s;
+    }
+    .btn-purge:hover {
+      background: var(--bg-surface-hover);
+      border-color: #D5D5D3;
+    }
+    .btn-purge:active {
+      transform: scale(0.98);
+    }
+
+    /* Right Column: History Panel */
+    .history-panel {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .history-count {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      padding: 2px 8px;
+      border-radius: 9999px;
+    }
+
+    /* Target input field simulation banner */
+    .target-app-banner {
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin: 18px 20px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .target-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .target-desc {
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+    }
+    .target-input-sim {
+      width: calc(100% - 40px);
+      margin: 10px 20px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 10px 14px;
+      color: var(--text-primary);
+      font-size: 13px;
+      font-family: var(--font-sans);
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .target-input-sim:focus {
+      outline: none;
+      border-color: var(--text-primary);
+    }
+    .target-input-sim.injected-flash {
+      border-color: var(--pastel-green-text);
+      background: var(--pastel-green-bg);
+    }
+
+    .history-list {
+      padding: 0 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      max-height: 520px;
+    }
+    .history-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .history-item:hover {
+      border-color: #D5D5D3;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+    }
+    .history-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .history-time {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+    }
+    .history-meta-tags {
+      display: flex;
+      gap: 6px;
+    }
+    .tag {
+      font-size: 10px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 9999px;
+      font-family: var(--font-mono);
+      background: var(--bg-surface-elevated);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-subtle);
+    }
+    .tag-blue {
+      background: var(--pastel-blue-bg);
+      color: var(--pastel-blue-text);
+      border-color: var(--pastel-blue-border);
+    }
+    .tag-green {
+      background: var(--pastel-green-bg);
+      color: var(--pastel-green-text);
+      border-color: var(--pastel-green-border);
+    }
+    .tag-yellow {
+      background: var(--pastel-yellow-bg);
+      color: var(--pastel-yellow-text);
+      border-color: var(--pastel-yellow-border);
+    }
+
+    .history-text {
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-primary);
+    }
+    .history-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-light);
+    }
+
+    /* Audio Mini Player */
+    .audio-player-mini {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-play {
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      background: #111111;
+      color: #FFFFFF;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+    }
+    .btn-play:hover {
+      background: #333333;
+    }
+    .mini-waveform {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 16px;
+      padding: 0 4px;
+    }
+    .wave-bar-mini {
+      width: 2px;
+      height: 8px;
+      background: var(--text-secondary);
+      border-radius: 1px;
+    }
+    .audio-player-mini.audio-playing .wave-bar-mini {
+      animation: miniWave 0.6s ease-in-out infinite alternate;
+    }
+    .audio-player-mini.audio-playing .wave-bar-mini:nth-child(1) { animation-delay: 0.1s; }
+    .audio-player-mini.audio-playing .wave-bar-mini:nth-child(2) { animation-delay: 0.2s; }
+    .audio-player-mini.audio-playing .wave-bar-mini:nth-child(3) { animation-delay: 0.4s; }
+    .audio-player-mini.audio-playing .wave-bar-mini:nth-child(4) { animation-delay: 0.15s; }
+    .audio-player-mini.audio-playing .wave-bar-mini:nth-child(5) { animation-delay: 0.3s; }
+    @keyframes miniWave {
+      0% { height: 4px; }
+      100% { height: 16px; background: #111111; }
+    }
+
+    .btn-tool {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s;
+    }
+    .btn-tool:hover {
+      color: var(--text-primary);
+      border-color: #D5D5D3;
+      background: var(--bg-surface-hover);
+    }
+    .btn-tool.danger:hover {
+      color: var(--pastel-red-text);
+      background: var(--pastel-red-bg);
+      border-color: var(--pastel-red-border);
+    }
+
+    /* ------------------------------------------------------------- */
+    /* FLOATING DICTATION WIDGET & RETRY TOAST                       */
+    /* ------------------------------------------------------------- */
+    .pill-container {
+      position: fixed;
+      bottom: 28px;
+      right: 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 12px;
+      z-index: 1000;
+    }
+
+    /* Retry Toast */
+    .retry-toast {
+      width: 330px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow-float);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      animation: toastIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .retry-toast.show {
+      display: flex;
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      justify-content: space-between;
+    }
+    .toast-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--pastel-red-text);
+      background: var(--pastel-red-bg);
+      border: 1px solid var(--pastel-red-border);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .toast-close {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      padding: 2px;
+    }
+    .toast-close:hover {
+      color: var(--text-primary);
+    }
+    .toast-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-top: 2px;
+    }
+    .toast-body {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .toast-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .btn-retry {
+      flex: 1;
+      background: #111111;
+      color: #FFFFFF;
+      border: none;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s;
+    }
+    .btn-retry:hover {
+      background: #333333;
+    }
+    .btn-retry:active {
+      transform: scale(0.98);
+    }
+    .btn-toast-secondary {
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .btn-toast-secondary:hover {
+      background: var(--bg-surface-hover);
+    }
+
+    /* Floating Dictation Pill */
+    .pill-interactive-wrapper {
+      position: relative;
+    }
+    .dictation-pill {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: var(--shadow-float);
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+      min-width: 210px;
+    }
+    .dictation-pill:hover {
+      border-color: #D5D5D3;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.06);
+    }
+    .dictation-pill:active {
+      transform: scale(0.98);
+    }
+
+    .pill-icon-box {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-primary);
+      transition: all 0.2s;
+    }
+    .dictation-pill.state-recording .pill-icon-box {
+      background: var(--pastel-red-bg);
+      color: var(--pastel-red-text);
+      border-color: var(--pastel-red-border);
+    }
+    .dictation-pill.state-transcribing .pill-icon-box {
+      background: var(--bg-surface-elevated);
+      color: var(--text-primary);
+    }
+    .dictation-pill.state-success .pill-icon-box {
+      background: var(--pastel-green-bg);
+      color: var(--pastel-green-text);
+      border-color: var(--pastel-green-border);
+    }
+
+    .pill-content {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+    }
+    .pill-status-text {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+    .pill-subtext {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-subtext kbd {
+      padding: 1px 4px;
+      font-size: 10px;
+    }
+
+    /* Waveform animation */
+    .pill-waveform {
+      display: none;
+      align-items: center;
+      gap: 3px;
+      height: 20px;
+      padding-left: 6px;
+    }
+    .dictation-pill.state-recording .pill-waveform {
+      display: flex;
+    }
+    .wave-bar {
+      width: 3px;
+      height: 6px;
+      background: var(--text-primary);
+      border-radius: 1.5px;
+      animation: wavePulse 0.8s ease-in-out infinite alternate;
+    }
+    .wave-bar:nth-child(1) { animation-delay: 0.1s; }
+    .wave-bar:nth-child(2) { animation-delay: 0.3s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.5s; }
+    .wave-bar:nth-child(4) { animation-delay: 0.2s; }
+    .wave-bar:nth-child(5) { animation-delay: 0.4s; }
+    .wave-bar:nth-child(6) { animation-delay: 0.15s; }
+    @keyframes wavePulse {
+      0% { height: 4px; opacity: 0.4; }
+      100% { height: 18px; opacity: 1; }
+    }
+
+    /* Spinner */
+    .spinner-icon {
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+      100% { transform: rotate(360deg); }
+    }
+
+    /* Bottom Simulator Dock */
+    .sim-dock {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-soft);
+      z-index: 900;
+    }
+    .sim-label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 500;
+      padding: 0 8px 0 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .sim-btn {
+      background: var(--bg-surface-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+      font-family: var(--font-sans);
+    }
+    .sim-btn:hover {
+      color: var(--text-primary);
+      border-color: #D5D5D3;
+    }
+    .sim-btn.active {
+      background: #111111;
+      color: #FFFFFF;
+      border-color: #111111;
+      font-weight: 600;
+    }
+    .sim-btn.danger-action {
+      color: var(--pastel-red-text);
+      background: var(--pastel-red-bg);
+      border-color: var(--pastel-red-border);
+    }
+    .sim-btn.danger-action:hover {
+      background: #F7D7D9;
+    }
+    .sim-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border-subtle);
+      margin: 0 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Desktop Bar -->
+  <header class="desktop-system-bar">
+    <div class="sys-brand">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+        <line x1="12" y1="19" x2="12" y2="22"></line>
+      </svg>
+      <span>Voice-to-Text Desktop</span>
+      <span style="font-size: 11px; color: var(--text-secondary); font-weight: 400;">Tauri v1.0</span>
+    </div>
+    <div class="sys-info">
+      <span style="font-family: var(--font-mono); font-size: 11px;">whisper-large-v3-turbo (Groq Cloud)</span>
+      <div class="status-badge">
+        <span class="status-badge-dot"></span>
+        <span>Clipboard Paste Injection</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Workspace -->
+  <main class="desktop-workspace">
+
+    <!-- Left Column: Tauri Settings Window -->
+    <section class="window-card">
+      <div class="window-header">
+        <div class="window-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Cấu hình Dictation</span>
+        </div>
+        <div class="window-controls">
+          <div class="window-dot min"></div>
+          <div class="window-dot max"></div>
+          <div class="window-dot close"></div>
+        </div>
+      </div>
+
+      <div class="settings-panel">
+        <!-- Groq API Key -->
+        <div class="form-group">
+          <label class="form-label">
+            <span>Groq Cloud API Key</span>
+            <span class="tag tag-green">Đã kết nối</span>
+          </label>
+          <div class="input-wrapper">
+            <input type="password" id="apiKeyInput" class="text-input" value="gsk_99a8xZ71kP992qLmW204184kd991823a">
+            <button class="input-btn-right" id="toggleKeyBtn" title="Hiện/Ẩn Key">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+          <span class="form-hint">Mô hình STT: <code>whisper-large-v3-turbo</code> (Độ trễ trung bình ~240ms)</span>
+        </div>
+
+        <!-- Hotkey configuration -->
+        <div class="form-group">
+          <label class="form-label">
+            <span>Phím tắt kích hoạt toàn cục</span>
+            <span class="form-hint">Nhấp để gán lại</span>
+          </label>
+          <div class="hotkey-box">
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <kbd>Ctrl</kbd>
+              <span style="color: var(--text-secondary); font-size: 11px;">+</span>
+              <kbd>Space</kbd>
+            </div>
+            <button class="btn-tool" style="border: none; background: transparent; padding: 2px 4px; font-size: 11px;">Đổi phím</button>
+          </div>
+        </div>
+
+        <!-- Activation Mode -->
+        <div class="form-group">
+          <label class="form-label">Chế độ kích hoạt (Activation Mode)</label>
+          <div class="segmented-control">
+            <button class="segment-btn active" id="modeToggle">Chạm bật/tắt</button>
+            <button class="segment-btn" id="modePtt">Giữ để nói (PTT)</button>
+          </div>
+        </div>
+
+        <!-- Retention Policy & Cache Purge -->
+        <div class="cache-card">
+          <div class="cache-meta">
+            <span class="cache-title">Audio Buffer Cache (24h)</span>
+            <span class="cache-size" id="cacheSizeText">14.8 MB</span>
+          </div>
+          <p class="cache-desc">
+            Audio buffer được giữ an toàn trong 24 giờ để hỗ trợ thử lại tức thì khi mất mạng. Văn bản phiên âm được lưu vĩnh viễn.
+          </p>
+          <button class="btn-purge" id="purgeCacheBtn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+            <span>Dọn dẹp cache tức thì</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: History & Live Simulation Target -->
+    <section class="window-card">
+      <div class="window-header">
+        <div class="window-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span>Lịch sử phiên âm (Transcription History)</span>
+        </div>
+        <div class="history-count">6 phiên đã lưu</div>
+      </div>
+
+      <div class="history-panel">
+        <!-- Target App Banner -->
+        <div class="target-app-banner">
+          <div>
+            <div class="target-title">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                <path d="M7 15h10M7 9h4"></path>
+              </svg>
+              <span>Trường nhập liệu mẫu (Target Input Field)</span>
+            </div>
+            <div class="target-desc">
+              Văn bản phiên âm được tự động dán thông qua cơ chế Clipboard Paste Injection.
+            </div>
+          </div>
+          <span class="tag tag-blue">Active Focus</span>
+        </div>
+        
+        <input type="text" id="targetSimInput" class="target-input-sim" value="Xin chào ban giám đốc, tôi gửi báo cáo tiến độ..." placeholder="Bấm phím tắt hoặc nút Recording để chèn giọng nói vào đây...">
+
+        <div class="history-list" id="historyList">
+          <!-- Item 1 -->
+          <article class="history-item">
+            <div class="history-top">
+              <div class="history-time">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>Hôm nay 11:32:15</span>
+              </div>
+              <div class="history-meta-tags">
+                <span class="tag tag-green">4.8s</span>
+                <span class="tag tag-yellow">76 KB</span>
+                <span class="tag tag-blue">Groq Turbo</span>
+              </div>
+            </div>
+            <p class="history-text">
+              "Kế hoạch triển khai kiến trúc Groq Whisper Cloud STT kết hợp với cơ chế lưu audio buffer tạm 24 giờ đã hoàn thành kiểm thử trên máy trạm Linux."
+            </p>
+            <div class="history-actions">
+              <div class="audio-player-mini">
+                <button class="btn-play" title="Nghe lại bản thu buffer" onclick="playMiniAudio(this)">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                  </svg>
+                </button>
+                <div class="mini-waveform">
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                </div>
+                <span style="font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono);">00:04</span>
+              </div>
+              <div style="display: flex; gap: 6px;">
+                <button class="btn-tool" onclick="copyText(this, 'Kế hoạch triển khai kiến trúc Groq Whisper Cloud STT kết hợp với cơ chế lưu audio buffer tạm 24 giờ đã hoàn thành kiểm thử trên máy trạm Linux.')">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span>Sao chép</span>
+                </button>
+                <button class="btn-tool danger" onclick="deleteHistory(this)" title="Xoá bản ghi">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Item 2 -->
+          <article class="history-item">
+            <div class="history-top">
+              <div class="history-time">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>Hôm nay 10:14:02</span>
+              </div>
+              <div class="history-meta-tags">
+                <span class="tag tag-green">3.1s</span>
+                <span class="tag tag-yellow">48 KB</span>
+                <span class="tag tag-blue">Groq Turbo</span>
+              </div>
+            </div>
+            <p class="history-text">
+              "Gửi tài liệu hướng dẫn phím tắt Ctrl+Space cho team frontend để cập nhật vào trang onboarding."
+            </p>
+            <div class="history-actions">
+              <div class="audio-player-mini">
+                <button class="btn-play" title="Nghe lại bản thu buffer" onclick="playMiniAudio(this)">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                  </svg>
+                </button>
+                <div class="mini-waveform">
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                  <div class="wave-bar-mini"></div>
+                </div>
+                <span style="font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono);">00:03</span>
+              </div>
+              <div style="display: flex; gap: 6px;">
+                <button class="btn-tool" onclick="copyText(this, 'Gửi tài liệu hướng dẫn phím tắt Ctrl+Space cho team frontend để cập nhật vào trang onboarding.')">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span>Sao chép</span>
+                </button>
+                <button class="btn-tool danger" onclick="deleteHistory(this)" title="Xoá bản ghi">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ------------------------------------------------------------- -->
+  <!-- FLOATING WIDGETS (DESKTOP CORNER OVERLAY)                     -->
+  <!-- ------------------------------------------------------------- -->
+  <div class="pill-container">
+
+    <!-- Retry Toast (Shows on API/Network drop) -->
+    <div class="retry-toast" id="retryToast">
+      <div class="toast-header">
+        <div class="toast-tag">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          <span>Lỗi kết nối Groq API</span>
+        </div>
+        <button class="toast-close" onclick="hideRetryToast()" title="Đóng thông báo">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="toast-title">Không thể gửi yêu cầu phiên âm</div>
+      <p class="toast-body">
+        Kết nối mạng bị gián đoạn. <strong>Audio buffer (3.6s)</strong> đã được giữ an toàn trong cache. Bạn không cần nói lại.
+      </p>
+      <div class="toast-actions">
+        <button class="btn-retry" onclick="triggerRetry()">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+          </svg>
+          <span>Thử lại (Retry)</span>
+        </button>
+        <button class="btn-toast-secondary" onclick="copyBufferMeta()">
+          <span>Sao chép log</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- The Floating Dictation Pill -->
+    <div class="pill-interactive-wrapper">
+      <div class="dictation-pill state-ready" id="dictationPill" onclick="togglePillState()">
+        <div class="pill-icon-box" id="pillIconBox">
+          <!-- Ready Icon -->
+          <svg id="pillIconReady" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="22"></line>
+          </svg>
+          <!-- Spinner for Transcribing -->
+          <svg id="pillIconSpin" class="spinner-icon" style="display:none;" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
+          </svg>
+          <!-- Checkmark for Success -->
+          <svg id="pillIconCheck" style="display:none;" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+
+        <div class="pill-content">
+          <div class="pill-status-text" id="pillStatusTitle">Sẵn sàng</div>
+          <div class="pill-subtext" id="pillSubtext"><kbd>Ctrl</kbd> + <kbd>Space</kbd></div>
+        </div>
+
+        <!-- Live Waveform when Recording -->
+        <div class="pill-waveform" id="pillWaveform">
+          <div class="wave-bar"></div>
+          <div class="wave-bar"></div>
+          <div class="wave-bar"></div>
+          <div class="wave-bar"></div>
+          <div class="wave-bar"></div>
+          <div class="wave-bar"></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- State Simulator Dock for Interactive Review -->
+  <nav class="sim-dock">
+    <span class="sim-label">Kiểm thử Pill:</span>
+    <button class="sim-btn active" id="btnSimReady" onclick="setPillState('ready')">Ready</button>
+    <button class="sim-btn" id="btnSimRec" onclick="setPillState('recording')">● Recording</button>
+    <button class="sim-btn" id="btnSimTrans" onclick="setPillState('transcribing')">Transcribing</button>
+    <button class="sim-btn" id="btnSimSuccess" onclick="setPillState('success')">✓ Success</button>
+    <span class="sim-divider"></span>
+    <button class="sim-btn danger-action" id="btnSimError" onclick="triggerSimError()">⚠ Kích hoạt Retry Toast</button>
+  </nav>
+
+  <script>
+    // State management
+    let currentState = 'ready'; // 'ready' | 'recording' | 'transcribing' | 'success'
+    let recordTimer = null;
+    let secondsElapsed = 0;
+
+    const dictationPill = document.getElementById('dictationPill');
+    const pillIconReady = document.getElementById('pillIconReady');
+    const pillIconSpin = document.getElementById('pillIconSpin');
+    const pillIconCheck = document.getElementById('pillIconCheck');
+    const pillStatusTitle = document.getElementById('pillStatusTitle');
+    const pillSubtext = document.getElementById('pillSubtext');
+    const pillWaveform = document.getElementById('pillWaveform');
+    const retryToast = document.getElementById('retryToast');
+    const targetInput = document.getElementById('targetSimInput');
+
+    const btnSimReady = document.getElementById('btnSimReady');
+    const btnSimRec = document.getElementById('btnSimRec');
+    const btnSimTrans = document.getElementById('btnSimTrans');
+    const btnSimSuccess = document.getElementById('btnSimSuccess');
+
+    // Segmented control toggle
+    const modeToggle = document.getElementById('modeToggle');
+    const modePtt = document.getElementById('modePtt');
+    modeToggle.onclick = () => {
+      modeToggle.classList.add('active');
+      modePtt.classList.remove('active');
+    };
+    modePtt.onclick = () => {
+      modePtt.classList.add('active');
+      modeToggle.classList.remove('active');
+    };
+
+    function updateSimButtons(state) {
+      document.querySelectorAll('.sim-dock .sim-btn').forEach(b => b.classList.remove('active'));
+      if (state === 'ready') btnSimReady.classList.add('active');
+      if (state === 'recording') btnSimRec.classList.add('active');
+      if (state === 'transcribing') btnSimTrans.classList.add('active');
+      if (state === 'success') btnSimSuccess.classList.add('active');
+    }
+
+    function setPillState(state) {
+      currentState = state;
+      updateSimButtons(state);
+      
+      dictationPill.className = `dictation-pill state-${state}`;
+      
+      // Reset icons
+      pillIconReady.style.display = 'none';
+      pillIconSpin.style.display = 'none';
+      pillIconCheck.style.display = 'none';
+
+      if (recordTimer) {
+        clearInterval(recordTimer);
+        recordTimer = null;
+      }
+
+      if (state === 'ready') {
+        pillIconReady.style.display = 'block';
+        pillStatusTitle.innerText = 'Sẵn sàng';
+        pillSubtext.innerHTML = '<kbd>Ctrl</kbd> + <kbd>Space</kbd>';
+      } else if (state === 'recording') {
+        pillIconReady.style.display = 'block';
+        pillStatusTitle.innerText = 'Đang nghe...';
+        secondsElapsed = 0;
+        pillSubtext.innerText = '00:00';
+        recordTimer = setInterval(() => {
+          secondsElapsed++;
+          const sec = secondsElapsed < 10 ? '0' + secondsElapsed : secondsElapsed;
+          pillSubtext.innerText = `00:${sec}`;
+        }, 1000);
+      } else if (state === 'transcribing') {
+        pillIconSpin.style.display = 'block';
+        pillStatusTitle.innerText = 'Groq Whisper...';
+        pillSubtext.innerText = 'Đang giải mã âm thanh';
+      } else if (state === 'success') {
+        pillIconCheck.style.display = 'block';
+        pillStatusTitle.innerText = 'Đã chèn văn bản!';
+        pillSubtext.innerText = '240ms latency';
+
+        // Auto paste sample text into target input
+        const samplePhrases = [
+          "Báo cáo kết quả kiểm thử latency của Groq Whisper đạt 240ms.",
+          "Hệ thống đã tự động sao lưu Audio Buffer vào bộ nhớ đệm an toàn.",
+          "Kiến trúc Text Injection thông qua Clipboard đã kích hoạt thành công!"
+        ];
+        const randomPhrase = samplePhrases[Math.floor(Math.random() * samplePhrases.length)];
+        targetInput.value = randomPhrase;
+        targetInput.classList.add('injected-flash');
+        setTimeout(() => targetInput.classList.remove('injected-flash'), 1200);
+
+        // Add to history
+        addHistoryItem(randomPhrase);
+
+        // Return to ready after 2.5s
+        setTimeout(() => {
+          if (currentState === 'success') {
+            setPillState('ready');
+          }
+        }, 2500);
+      }
+    }
+
+    function togglePillState() {
+      if (currentState === 'ready') {
+        setPillState('recording');
+      } else if (currentState === 'recording') {
+        setPillState('transcribing');
+        setTimeout(() => {
+          setPillState('success');
+        }, 900);
+      } else if (currentState === 'success') {
+        setPillState('ready');
+      }
+    }
+
+    function triggerSimError() {
+      setPillState('recording');
+      setTimeout(() => {
+        setPillState('transcribing');
+        setTimeout(() => {
+          setPillState('ready');
+          showRetryToast();
+        }, 800);
+      }, 1000);
+    }
+
+    function showRetryToast() {
+      retryToast.classList.add('show');
+    }
+
+    function hideRetryToast() {
+      retryToast.classList.remove('show');
+    }
+
+    function triggerRetry() {
+      hideRetryToast();
+      setPillState('transcribing');
+      setTimeout(() => {
+        setPillState('success');
+      }, 800);
+    }
+
+    function copyBufferMeta() {
+      navigator.clipboard?.writeText("AudioBuffer_Session_20260917_0932.wav (3.6s, 58KB)");
+      alert("Đã sao chép thông tin Audio Buffer vào clipboard!");
+    }
+
+    function addHistoryItem(text) {
+      const historyList = document.getElementById('historyList');
+      const now = new Date();
+      const timeStr = `Hôm nay ${now.getHours()}:${now.getMinutes() < 10 ? '0' + now.getMinutes() : now.getMinutes()}:${now.getSeconds() < 10 ? '0' + now.getSeconds() : now.getSeconds()}`;
+      
+      const article = document.createElement('article');
+      article.className = 'history-item';
+      article.innerHTML = `
+        <div class="history-top">
+          <div class="history-time">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span>${timeStr}</span>
+          </div>
+          <div class="history-meta-tags">
+            <span class="tag tag-green">2.4s</span>
+            <span class="tag tag-yellow">36 KB</span>
+            <span class="tag tag-blue">Groq Turbo</span>
+          </div>
+        </div>
+        <p class="history-text">"${text}"</p>
+        <div class="history-actions">
+          <div class="audio-player-mini">
+            <button class="btn-play" title="Nghe lại bản thu buffer" onclick="playMiniAudio(this)">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+            </button>
+            <div class="mini-waveform">
+              <div class="wave-bar-mini"></div>
+              <div class="wave-bar-mini"></div>
+              <div class="wave-bar-mini"></div>
+              <div class="wave-bar-mini"></div>
+              <div class="wave-bar-mini"></div>
+            </div>
+            <span style="font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono);">00:02</span>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <button class="btn-tool" onclick="copyText(this, \`${text}\`)">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span>Sao chép</span>
+            </button>
+            <button class="btn-tool danger" onclick="deleteHistory(this)" title="Xoá bản ghi">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      `;
+      historyList.insertBefore(article, historyList.firstChild);
+    }
+
+    function playMiniAudio(btn) {
+      const container = btn.closest('.audio-player-mini');
+      container.classList.toggle('audio-playing');
+      setTimeout(() => {
+        container.classList.remove('audio-playing');
+      }, 2000);
+    }
+
+    function copyText(btn, text) {
+      navigator.clipboard?.writeText(text);
+      const originalHtml = btn.innerHTML;
+      btn.innerHTML = `<span>✓ Đã chép!</span>`;
+      btn.style.color = 'var(--pastel-green-text)';
+      setTimeout(() => {
+        btn.innerHTML = originalHtml;
+        btn.style.color = '';
+      }, 1500);
+    }
+
+    function deleteHistory(btn) {
+      const item = btn.closest('.history-item');
+      item.style.opacity = '0';
+      item.style.transform = 'scale(0.98)';
+      setTimeout(() => item.remove(), 200);
+    }
+
+    // Toggle password visibility
+    const apiKeyInput = document.getElementById('apiKeyInput');
+    const toggleKeyBtn = document.getElementById('toggleKeyBtn');
+    toggleKeyBtn.onclick = () => {
+      if (apiKeyInput.type === 'password') {
+        apiKeyInput.type = 'text';
+      } else {
+        apiKeyInput.type = 'password';
+      }
+    };
+
+    // Purge Cache Button
+    const purgeBtn = document.getElementById('purgeCacheBtn');
+    const cacheSizeText = document.getElementById('cacheSizeText');
+    purgeBtn.onclick = () => {
+      purgeBtn.innerHTML = `<span>Đang dọn dẹp...</span>`;
+      setTimeout(() => {
+        cacheSizeText.innerText = '0 KB';
+        cacheSizeText.style.color = 'var(--pastel-green-text)';
+        cacheSizeText.style.background = 'var(--pastel-green-bg)';
+        cacheSizeText.style.borderColor = 'var(--pastel-green-border)';
+        purgeBtn.innerHTML = `<span>✓ Đã dọn sạch bộ nhớ đệm!</span>`;
+        purgeBtn.style.borderColor = 'var(--pastel-green-border)';
+        purgeBtn.style.color = 'var(--pastel-green-text)';
+        setTimeout(() => {
+          purgeBtn.innerHTML = `
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+            <span>Dọn dẹp cache tức thì</span>`;
+          purgeBtn.style.borderColor = '';
+          purgeBtn.style.color = '';
+        }, 2500);
+      }, 700);
+    };
+
+    // Global keyboard listener simulation (Ctrl + Space)
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.code === 'Space') {
+        e.preventDefault();
+        togglePillState();
+      }
+    });
+  </script>
+</body>
+</html>

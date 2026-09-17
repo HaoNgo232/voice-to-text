@@ -19,7 +19,8 @@ async fn test_vietnamese_text_injection_with_in_memory_injector() {
         .join("fixtures")
         .join("sample_16k_mono.wav");
 
-    let complex_vietnamese = "Tiếng Việt hoàn chỉnh: Phở bò, bún chả, cà phê trứng và bánh mì Sài Gòn.";
+    let complex_vietnamese =
+        "Tiếng Việt hoàn chỉnh: Phở bò, bún chả, cà phê trứng và bánh mì Sài Gòn.";
 
     let audio_source =
         WavFileAudioSource::from_file(&fixture_path).expect("Failed to load WAV fixture");
@@ -51,7 +52,10 @@ async fn test_vietnamese_text_injection_with_in_memory_injector() {
     assert_eq!(injector.count(), 2);
     assert_eq!(
         injector.injected_texts(),
-        vec![complex_vietnamese.to_string(), complex_vietnamese.to_string()]
+        vec![
+            complex_vietnamese.to_string(),
+            complex_vietnamese.to_string()
+        ]
     );
 }
 
@@ -136,14 +140,12 @@ async fn test_desktop_clipboard_shift_insert_shortcut_integration() {
     let mock_kb = MockKeyboardSimulator::new();
     let kb_events = mock_kb.paste_events.clone();
 
-    let desktop_injector = Arc::new(
-        DesktopClipboardInjector::with_drivers(
-            Box::new(mock_cb),
-            Box::new(mock_kb),
-            Duration::from_millis(5),
-            PasteShortcut::ShiftInsert,
-        )
-    );
+    let desktop_injector = Arc::new(DesktopClipboardInjector::with_drivers(
+        Box::new(mock_cb),
+        Box::new(mock_kb),
+        Duration::from_millis(5),
+        PasteShortcut::ShiftInsert,
+    ));
 
     desktop_injector
         .inject("git commit -m 'feat: text injection'")
@@ -163,8 +165,12 @@ async fn test_injection_failure_preserves_audio_buffer_in_dictation_engine() {
 
     let audio_source =
         WavFileAudioSource::from_file(&fixture_path).expect("Failed to load WAV fixture");
-    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("Nội dung thử nghiệm"));
-    let injector = Arc::new(InMemoryRecordingInjector::with_error("Wayland portal rejected paste"));
+    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(
+        "Nội dung thử nghiệm",
+    ));
+    let injector = Arc::new(InMemoryRecordingInjector::with_error(
+        "Wayland portal rejected paste",
+    ));
 
     let mut engine =
         DictationEngine::new(Box::new(audio_source), recognizer).with_injector(injector.clone());
@@ -185,8 +191,14 @@ async fn test_injection_failure_preserves_audio_buffer_in_dictation_engine() {
 
     // Once injection issue resolves, retry succeeds
     injector.set_error(None);
-    let retry_res = engine.retry_last().await.expect("Retry after injection fix");
+    let retry_res = engine
+        .retry_last()
+        .await
+        .expect("Retry after injection fix");
     assert_eq!(retry_res, "Nội dung thử nghiệm");
     assert_eq!(injector.count(), 1);
-    assert_eq!(injector.last_injected().as_deref(), Some("Nội dung thử nghiệm"));
+    assert_eq!(
+        injector.last_injected().as_deref(),
+        Some("Nội dung thử nghiệm")
+    );
 }

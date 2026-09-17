@@ -133,7 +133,10 @@ mod tests {
 
         assert_eq!(store.records().len(), 1);
         assert_eq!(store.records()[0].transcript_text, "Xin chào các bạn");
-        assert_eq!(store.records()[0].audio_file_path, Some(dummy_audio.clone()));
+        assert_eq!(
+            store.records()[0].audio_file_path,
+            Some(dummy_audio.clone())
+        );
 
         // Reload store from disk
         let mut reloaded = TranscriptionHistoryStore::new(&history_file).expect("reload store");

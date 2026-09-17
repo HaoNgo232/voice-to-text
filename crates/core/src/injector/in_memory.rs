@@ -1,5 +1,5 @@
-use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
+use std::sync::{Arc, Mutex};
 
 use crate::error::InjectionError;
 use crate::injector::traits::TextInjector;
@@ -31,10 +31,7 @@ impl InMemoryRecordingInjector {
 
     /// Returns a copy of all strings injected so far.
     pub fn injected_texts(&self) -> Vec<String> {
-        self.injected_texts
-            .lock()
-            .expect("Mutex poisoned")
-            .clone()
+        self.injected_texts.lock().expect("Mutex poisoned").clone()
     }
 
     /// Returns the most recent injected string, or `None` if no text has been injected yet.
@@ -48,18 +45,12 @@ impl InMemoryRecordingInjector {
 
     /// Returns the total count of text injection events recorded.
     pub fn count(&self) -> usize {
-        self.injected_texts
-            .lock()
-            .expect("Mutex poisoned")
-            .len()
+        self.injected_texts.lock().expect("Mutex poisoned").len()
     }
 
     /// Clears all recorded text injections.
     pub fn clear(&self) {
-        self.injected_texts
-            .lock()
-            .expect("Mutex poisoned")
-            .clear();
+        self.injected_texts.lock().expect("Mutex poisoned").clear();
     }
 
     /// Sets or clears the simulated error.
@@ -72,11 +63,7 @@ impl InMemoryRecordingInjector {
 #[async_trait]
 impl TextInjector for InMemoryRecordingInjector {
     async fn inject(&self, text: &str) -> Result<(), InjectionError> {
-        let error_opt = self
-            .simulated_error
-            .lock()
-            .expect("Mutex poisoned")
-            .clone();
+        let error_opt = self.simulated_error.lock().expect("Mutex poisoned").clone();
 
         if let Some(err) = error_opt {
             return Err(InjectionError::SimulationError(err));
@@ -101,14 +88,23 @@ mod tests {
         assert_eq!(injector.last_injected(), None);
 
         let sample_vietnamese = "Xin chào Việt Nam! Cà phê sữa đá thơm ngon.";
-        injector.inject(sample_vietnamese).await.expect("inject should succeed");
+        injector
+            .inject(sample_vietnamese)
+            .await
+            .expect("inject should succeed");
 
         assert_eq!(injector.count(), 1);
         assert_eq!(injector.last_injected().as_deref(), Some(sample_vietnamese));
-        assert_eq!(injector.injected_texts(), vec![sample_vietnamese.to_string()]);
+        assert_eq!(
+            injector.injected_texts(),
+            vec![sample_vietnamese.to_string()]
+        );
 
         let second = "Trí tuệ nhân tạo và nhận dạng giọng nói.";
-        injector.inject(second).await.expect("inject second should succeed");
+        injector
+            .inject(second)
+            .await
+            .expect("inject second should succeed");
 
         assert_eq!(injector.count(), 2);
         assert_eq!(injector.last_injected().as_deref(), Some(second));
@@ -127,12 +123,17 @@ mod tests {
         let injector = InMemoryRecordingInjector::with_error("Clipboard locked by OS");
         let result = injector.inject("Thử nghiệm").await;
 
-        assert!(matches!(result, Err(InjectionError::SimulationError(msg)) if msg == "Clipboard locked by OS"));
+        assert!(
+            matches!(result, Err(InjectionError::SimulationError(msg)) if msg == "Clipboard locked by OS")
+        );
         assert_eq!(injector.count(), 0);
 
         // Recover from error
         injector.set_error(None);
-        injector.inject("Thành công").await.expect("Should succeed after clearing error");
+        injector
+            .inject("Thành công")
+            .await
+            .expect("Should succeed after clearing error");
         assert_eq!(injector.count(), 1);
         assert_eq!(injector.last_injected().as_deref(), Some("Thành công"));
     }

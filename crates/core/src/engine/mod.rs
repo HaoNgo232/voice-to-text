@@ -271,8 +271,9 @@ mod tests {
         let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
         let source = WavFileAudioSource::new(dummy_buffer);
         let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("test"));
-        let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
-            .expect("engine");
+        let mut engine =
+            DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
+                .expect("engine");
 
         // Cannot stop when not recording
         assert!(matches!(
@@ -308,9 +309,10 @@ mod tests {
         let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(canned));
         let injector = Arc::new(crate::injector::InMemoryRecordingInjector::new());
 
-        let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
-            .expect("engine")
-            .with_injector(injector.clone());
+        let mut engine =
+            DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
+                .expect("engine")
+                .with_injector(injector.clone());
 
         assert!(engine.injector().is_some());
 
@@ -325,7 +327,10 @@ mod tests {
         let retried = engine.retry_last().await.expect("retry");
         assert_eq!(retried, canned);
         assert_eq!(injector.count(), 2);
-        assert_eq!(injector.injected_texts(), vec![canned.to_string(), canned.to_string()]);
+        assert_eq!(
+            injector.injected_texts(),
+            vec![canned.to_string(), canned.to_string()]
+        );
     }
 
     #[tokio::test]
@@ -334,15 +339,20 @@ mod tests {
         let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
         let source = WavFileAudioSource::new(dummy_buffer);
         let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("test"));
-        let injector = Arc::new(crate::injector::InMemoryRecordingInjector::with_error("Injected fail"));
+        let injector = Arc::new(crate::injector::InMemoryRecordingInjector::with_error(
+            "Injected fail",
+        ));
 
-        let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
-            .expect("engine")
-            .with_injector(injector);
+        let mut engine =
+            DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
+                .expect("engine")
+                .with_injector(injector);
 
         engine.start_recording().expect("start");
         let result = engine.stop_and_transcribe().await;
-        assert!(matches!(result, Err(DictationError::Injection(crate::error::InjectionError::SimulationError(e))) if e == "Injected fail"));
+        assert!(
+            matches!(result, Err(DictationError::Injection(crate::error::InjectionError::SimulationError(e))) if e == "Injected fail")
+        );
 
         // Storage and audio buffer are still preserved despite injection failure!
         assert!(engine.last_audio().is_some());

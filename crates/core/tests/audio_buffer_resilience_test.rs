@@ -25,8 +25,9 @@ async fn test_zero_respeaking_network_failure_and_retry() {
     let source = WavFileAudioSource::from_file(&fixture_path).expect("create source");
     let recognizer = Arc::new(FakeSpeechRecognizer::with_error("HTTP 504 Gateway Timeout"));
 
-    let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer.clone(), temp_cache.path())
-        .expect("create engine");
+    let mut engine =
+        DictationEngine::with_cache_dir(Box::new(source), recognizer.clone(), temp_cache.path())
+            .expect("create engine");
 
     // 1. User starts and stops dictation session
     engine.start_session().expect("start session");
@@ -57,10 +58,7 @@ async fn test_zero_respeaking_network_failure_and_retry() {
         .await
         .expect("retry_last should succeed without needing new audio input");
 
-    assert_eq!(
-        retried,
-        "Xin chào, tôi đã nói xong và không cần nói lại."
-    );
+    assert_eq!(retried, "Xin chào, tôi đã nói xong và không cần nói lại.");
 
     // 5. Verification: Transcription history contains the successful transcript
     let history = engine.history();
@@ -79,10 +77,13 @@ async fn test_retention_policy_24h_purges_old_keeps_new_and_preserves_text_histo
     let fixture_path = sample_audio_path();
 
     let source1 = WavFileAudioSource::from_file(&fixture_path).expect("source 1");
-    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("Đoạn âm thanh cũ hơn 24 giờ"));
+    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(
+        "Đoạn âm thanh cũ hơn 24 giờ",
+    ));
 
-    let mut engine = DictationEngine::with_cache_dir(Box::new(source1), recognizer.clone(), temp_cache.path())
-        .expect("create engine");
+    let mut engine =
+        DictationEngine::with_cache_dir(Box::new(source1), recognizer.clone(), temp_cache.path())
+            .expect("create engine");
 
     // Session 1: Old session
     engine.start_session().expect("start 1");
@@ -97,8 +98,9 @@ async fn test_retention_policy_24h_purges_old_keeps_new_and_preserves_text_histo
     // Session 2: New session
     let source2 = WavFileAudioSource::from_file(&fixture_path).expect("source 2");
     recognizer.set_canned_text("Đoạn âm thanh vừa mới nói xong");
-    let mut engine = DictationEngine::with_cache_dir(Box::new(source2), recognizer.clone(), temp_cache.path())
-        .expect("create engine");
+    let mut engine =
+        DictationEngine::with_cache_dir(Box::new(source2), recognizer.clone(), temp_cache.path())
+            .expect("create engine");
 
     engine.start_session().expect("start 2");
     engine.stop_and_transcribe().await.expect("transcribe 2");
@@ -123,10 +125,16 @@ async fn test_retention_policy_24h_purges_old_keeps_new_and_preserves_text_histo
         .purge_expired(Duration::from_secs(24 * 3600))
         .expect("purge expired");
 
-    assert_eq!(stats.files_removed, 1, "Should remove exactly 1 expired file");
+    assert_eq!(
+        stats.files_removed, 1,
+        "Should remove exactly 1 expired file"
+    );
     assert!(stats.bytes_reclaimed > 0);
     assert!(!old_audio_path.exists(), "Old audio buffer must be deleted");
-    assert!(new_audio_path.exists(), "New audio buffer must be kept intact");
+    assert!(
+        new_audio_path.exists(),
+        "New audio buffer must be kept intact"
+    );
 
     // Verify history records: both text transcripts remain intact!
     let history = engine.history();
@@ -160,8 +168,9 @@ async fn test_purge_audio_cache_immediate_cleanup() {
     let source1 = WavFileAudioSource::from_file(&fixture_path).expect("source 1");
     let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("Câu số một"));
 
-    let mut engine = DictationEngine::with_cache_dir(Box::new(source1), recognizer.clone(), temp_cache.path())
-        .expect("create engine");
+    let mut engine =
+        DictationEngine::with_cache_dir(Box::new(source1), recognizer.clone(), temp_cache.path())
+            .expect("create engine");
 
     engine.start_session().expect("start 1");
     engine.stop_and_transcribe().await.expect("transcribe 1");
@@ -173,8 +182,9 @@ async fn test_purge_audio_cache_immediate_cleanup() {
 
     let source2 = WavFileAudioSource::from_file(&fixture_path).expect("source 2");
     recognizer.set_canned_text("Câu số hai");
-    let mut engine = DictationEngine::with_cache_dir(Box::new(source2), recognizer.clone(), temp_cache.path())
-        .expect("create engine");
+    let mut engine =
+        DictationEngine::with_cache_dir(Box::new(source2), recognizer.clone(), temp_cache.path())
+            .expect("create engine");
 
     engine.start_session().expect("start 2");
     engine.stop_and_transcribe().await.expect("transcribe 2");
@@ -214,8 +224,9 @@ async fn test_background_retention_worker_execution() {
     let source = WavFileAudioSource::from_file(&fixture_path).expect("source");
     let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text("Bản tin thử nghiệm"));
 
-    let mut engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_cache.path())
-        .expect("create engine");
+    let mut engine =
+        DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_cache.path())
+            .expect("create engine");
 
     engine.start_session().expect("start");
     engine.stop_and_transcribe().await.expect("transcribe");
@@ -247,7 +258,10 @@ async fn test_background_retention_worker_execution() {
     tokio::time::sleep(Duration::from_millis(150)).await;
 
     // The expired file should be deleted automatically by the background worker
-    assert!(!audio_path.exists(), "Background worker must purge expired file");
+    assert!(
+        !audio_path.exists(),
+        "Background worker must purge expired file"
+    );
 
     // Abort worker task
     worker.abort();
