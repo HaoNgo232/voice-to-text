@@ -4,11 +4,11 @@
 
 **Blocked by:** 09: Android Project Scaffold & Rust Core JNI Bindings
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] Register `InputMethodService` in `AndroidManifest.xml` with `BIND_INPUT_METHOD` permission and standard input method configuration XML.
-- [ ] Build minimalist voice dictation keyboard view with large central microphone button, live waveform animation, and session timer.
-- [ ] Implement quick-switch button (globe/keyboard icon 🌐) returning the user back to their previous soft keyboard via `switchInputMethod()`.
-- [ ] Support tap-to-toggle and press-and-hold (Push-to-Talk) activation modes within the Voice IME view.
-- [ ] Guide user to enable Voice IME in Android system settings during initial setup if not active.
-- [ ] Adhere to `minimalist-ui` warm monochrome aesthetic with clean Vietnamese typography.
+- [x] Register `InputMethodService` in `AndroidManifest.xml` with `BIND_INPUT_METHOD` permission and standard input method configuration XML.
+- [x] Build minimalist voice dictation keyboard view with large central microphone button, live waveform animation, and session timer.
+- [x] Implement quick-switch button (globe/keyboard icon 🌐) returning the user back to their previous soft keyboard via `switchInputMethod()`.
+- [x] Support tap-to-toggle and press-and-hold (Push-to-Talk) activation modes within the Voice IME view.
+- [x] Guide user to enable Voice IME in Android system settings during initial setup if not active.
+- [x] Adhere to `minimalist-ui` warm monochrome aesthetic with clean Vietnamese typography.

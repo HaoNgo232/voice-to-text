@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -22,17 +23,20 @@ import androidx.core.content.ContextCompat
 /**
  * Onboarding and Settings Activity for Voice To Text Android IME.
  *
- * Directs users to:
+ * Directs users through 3 onboarding steps adhering to minimalist-ui:
  * 1. Grant RECORD_AUDIO microphone permission.
- * 2. Enable Voice IME in Android Language & Input settings.
+ * 2. Enable Voice IME in Android Language & Input settings, with quick switcher test.
  * 3. Configure Groq Cloud API Key for high-accuracy Vietnamese Whisper STT.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusLabel: TextView
+    private lateinit var imeStatusLabel: TextView
     private lateinit var apiKeyStatusLabel: TextView
     private lateinit var permissionBtn: Button
     private lateinit var enableImeBtn: Button
+    private lateinit var switchImeBtn: Button
+    private lateinit var testInputEdit: EditText
     private lateinit var apiKeyInput: EditText
     private lateinit var saveKeyBtn: Button
 
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val density = resources.displayMetrics.density
+        val dp12 = (12 * density).toInt()
         val dp16 = (16 * density).toInt()
         val dp24 = (24 * density).toInt()
 
@@ -99,23 +104,31 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(subtitle)
 
-        // Step 1 & 2 Card: Permissions & IME Setup
-        val setupCard = LinearLayout(this).apply {
+        // Step 1: Microphone Permission Card
+        val step1Card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
             setPadding(dp16, dp16, dp16, dp16)
         }
 
-        statusLabel = TextView(this).apply {
-            text = "Kiểm tra quyền và cài đặt..."
-            textSize = 14f
+        val step1Title = TextView(this).apply {
+            text = "Bước 1: Quyền ghi âm Micro"
+            textSize = 16f
             setTextColor(COLOR_TEXT_PRIMARY)
-            setPadding(0, 0, 0, (12 * density).toInt())
+            setPadding(0, 0, 0, (8 * density).toInt())
         }
-        setupCard.addView(statusLabel)
+        step1Card.addView(step1Title)
+
+        statusLabel = TextView(this).apply {
+            text = "Kiểm tra quyền micro..."
+            textSize = 13f
+            setTextColor(COLOR_TEXT_MUTED)
+            setPadding(0, 0, 0, dp12)
+        }
+        step1Card.addView(statusLabel)
 
         permissionBtn = Button(this).apply {
-            text = "1. Cấp quyền Micro (RECORD_AUDIO)"
+            text = "Cấp quyền Micro (RECORD_AUDIO)"
             background = createRoundedDrawable(COLOR_BUTTON_BG, 10f)
             setTextColor(COLOR_BUTTON_TEXT)
             setOnClickListener {
@@ -126,59 +139,108 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
-        setupCard.addView(permissionBtn)
+        step1Card.addView(permissionBtn)
+        layout.addView(step1Card)
 
         val spacer1 = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (12 * density).toInt()
-            )
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp16)
         }
-        setupCard.addView(spacer1)
+        layout.addView(spacer1)
+
+        // Step 2: System IME Activation Card
+        val step2Card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
+            setPadding(dp16, dp16, dp16, dp16)
+        }
+
+        val step2Title = TextView(this).apply {
+            text = "Bước 2: Kích hoạt Bàn phím hệ thống"
+            textSize = 16f
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setPadding(0, 0, 0, (8 * density).toInt())
+        }
+        step2Card.addView(step2Title)
+
+        imeStatusLabel = TextView(this).apply {
+            text = "Kiểm tra trạng thái bàn phím..."
+            textSize = 13f
+            setTextColor(COLOR_TEXT_MUTED)
+            setPadding(0, 0, 0, dp12)
+        }
+        step2Card.addView(imeStatusLabel)
 
         enableImeBtn = Button(this).apply {
-            text = "2. Bật Bàn phím trong Cài đặt"
-            background = createRoundedDrawable(COLOR_SURFACE, 10f, COLOR_BORDER, 1)
-            setTextColor(COLOR_TEXT_PRIMARY)
+            text = "Mở Cài đặt Bàn phím hệ thống"
+            background = createRoundedDrawable(COLOR_BUTTON_BG, 10f)
+            setTextColor(COLOR_BUTTON_TEXT)
             setOnClickListener {
                 val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
                 startActivity(intent)
             }
         }
-        setupCard.addView(enableImeBtn)
+        step2Card.addView(enableImeBtn)
 
-        layout.addView(setupCard)
-
-        val spacerCard = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp24
-            )
+        val spacerIme = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (10 * density).toInt())
         }
-        layout.addView(spacerCard)
+        step2Card.addView(spacerIme)
 
-        // Step 3 Card: API Key Configuration
-        val apiCard = LinearLayout(this).apply {
+        switchImeBtn = Button(this).apply {
+            text = "🌐 Chọn Bàn phím / Thử nhanh"
+            background = createRoundedDrawable(COLOR_SURFACE, 10f, COLOR_BORDER, 1)
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setOnClickListener {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showInputMethodPicker()
+            }
+        }
+        step2Card.addView(switchImeBtn)
+
+        val spacerTest = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (10 * density).toInt())
+        }
+        step2Card.addView(spacerTest)
+
+        testInputEdit = EditText(this).apply {
+            hint = "Chạm vào đây để thử gõ bàn phím..."
+            background = createRoundedDrawable(COLOR_BACKGROUND, 8f, COLOR_BORDER, 1)
+            setTextColor(COLOR_TEXT_PRIMARY)
+            setHintTextColor(COLOR_TEXT_MUTED)
+            setPadding(dp16, dp12, dp16, dp12)
+            textSize = 14f
+        }
+        step2Card.addView(testInputEdit)
+
+        layout.addView(step2Card)
+
+        val spacer2 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp16)
+        }
+        layout.addView(spacer2)
+
+        // Step 3: Groq API Key Configuration Card
+        val step3Card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
             setPadding(dp16, dp16, dp16, dp16)
         }
 
         val apiTitle = TextView(this).apply {
-            text = "3. Cấu hình Groq API Key"
+            text = "Bước 3: Cấu hình Groq API Key"
             textSize = 16f
             setTextColor(COLOR_TEXT_PRIMARY)
             setPadding(0, 0, 0, (8 * density).toInt())
         }
-        apiCard.addView(apiTitle)
+        step3Card.addView(apiTitle)
 
         apiKeyStatusLabel = TextView(this).apply {
             text = "Chưa cấu hình API Key (sử dụng chế độ mô phỏng)"
             textSize = 13f
             setTextColor(COLOR_TEXT_MUTED)
-            setPadding(0, 0, 0, (12 * density).toInt())
+            setPadding(0, 0, 0, dp12)
         }
-        apiCard.addView(apiKeyStatusLabel)
+        step3Card.addView(apiKeyStatusLabel)
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedKey = prefs.getString(KEY_GROQ_API_KEY, "") ?: ""
@@ -187,20 +249,17 @@ class MainActivity : AppCompatActivity() {
             hint = "gsk_..."
             setText(savedKey)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            background = createRoundedDrawable(COLOR_SURFACE, 8f, COLOR_BORDER, 1)
+            background = createRoundedDrawable(COLOR_BACKGROUND, 8f, COLOR_BORDER, 1)
             setTextColor(COLOR_TEXT_PRIMARY)
             setHintTextColor(COLOR_TEXT_MUTED)
-            setPadding(dp16, (12 * density).toInt(), dp16, (12 * density).toInt())
+            setPadding(dp16, dp12, dp16, dp12)
         }
-        apiCard.addView(apiKeyInput)
+        step3Card.addView(apiKeyInput)
 
-        val spacer2 = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (12 * density).toInt()
-            )
+        val spacer3 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp12)
         }
-        apiCard.addView(spacer2)
+        step3Card.addView(spacer3)
 
         saveKeyBtn = Button(this).apply {
             text = "Lưu Khóa API Groq"
@@ -213,9 +272,9 @@ class MainActivity : AppCompatActivity() {
                 updateApiKeyStatus()
             }
         }
-        apiCard.addView(saveKeyBtn)
+        step3Card.addView(saveKeyBtn)
 
-        layout.addView(apiCard)
+        layout.addView(step3Card)
 
         scrollView.addView(layout)
         setContentView(scrollView)
@@ -231,17 +290,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStatus() {
+        // Step 1: Microphone check
         val hasMic = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasMic) {
-            statusLabel.text = "Quyền Micro: Đã cấp ✅\nBấm bước 2 để kích hoạt Bàn phím Giọng nói."
+            statusLabel.text = "Quyền Micro: Đã cấp ✅"
             permissionBtn.isEnabled = false
+            permissionBtn.text = "Đã cấp quyền Micro ✅"
         } else {
             statusLabel.text = "Quyền Micro: Chưa cấp ⚠️\nVui lòng cấp quyền micro để nhận diện giọng nói."
             permissionBtn.isEnabled = true
+            permissionBtn.text = "Cấp quyền Micro (RECORD_AUDIO)"
+        }
+
+        // Step 2: Input Method enabled check
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        val enabledList = imm?.enabledInputMethodList
+        val isImeActive = ImeStatusChecker.isImeEnabled(enabledList, packageName)
+
+        if (isImeActive) {
+            imeStatusLabel.text = "Trạng thái: Đã kích hoạt bàn phím trong Cài đặt ✅"
+            enableImeBtn.text = "Bàn phím đã bật (Nhấn để xem Cài đặt)"
+        } else {
+            imeStatusLabel.text = "Trạng thái: Chưa bật bàn phím ⚠️\nVui lòng bấm nút bên dưới để bật Bàn phím Giọng nói."
+            enableImeBtn.text = "Bật Bàn phím trong Cài đặt"
         }
     }
 

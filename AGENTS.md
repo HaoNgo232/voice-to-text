@@ -1,73 +1,87 @@
 # Agent Guidelines
 
-Dictation daemon: Rust workspace (`crates/core` lib + `crates/desktop` Tauri v2 shell) with a React 19 / Vite MPA frontend in `crates/desktop/frontend`. Android (ADR-0003, `.scratch/voice-to-text/issues/07-08`) is **specified but not implemented** — there is no Android crate.
+Voice-to-text dictation system: Rust workspace (`crates/core` engine + JNI + `crates/desktop` Tauri v2 shell), React 19 / Vite MPA frontend (`crates/desktop/frontend`), and Android Kotlin client (`android/`, ADR-0003 Voice IME).
 
 ## Commands
 
-Run from repo root unless noted. Install is required first: `bun install --cwd crates/desktop/frontend`.
+Run from repo root unless noted. Initial setup: `bun install --cwd crates/desktop/frontend`.
 
 | Task | Command |
 | :--- | :--- |
-| Everything (54 Rust + 33 Vitest) | `bun run test` |
+| Workspace tests (Rust + Vitest) | `bun run test` |
+| Android unit tests | `cd android && ./gradlew test` |
 | Dev (Vite HMR + Tauri app) | `bun run dev` |
-| Release bundles `.deb`/`.AppImage` | `bun run build` |
-| Standalone binary | `bun run build:binary` → `./target/release/voice-to-text-desktop` |
-| Lint (passes at HEAD, must stay clean) | `cargo clippy --all-targets -- -D warnings` |
-| Format | `cargo fmt` |
+| Desktop release bundles (`.deb`/`.AppImage`) | `bun run build` |
+| Standalone desktop binary | `bun run build:binary` → `./target/release/voice-to-text-desktop` |
+| Lint (must stay clean, 0 warnings) | `cargo clippy --all-targets -- -D warnings` |
+| Format check / apply | `cargo fmt --check` / `cargo fmt` |
 
 Focused verification:
 
-- One Rust test by name: `cargo test -p voice-to-text-core <substring>`, or whole file: `cargo test -p voice-to-text-desktop --test desktop_integration_test`
-- One frontend file: `cd crates/desktop/frontend && ./node_modules/.bin/vitest run src/__tests__/ipc.test.ts`
+- Single Rust test: `cargo test -p voice-to-text-core <substring>` or `cargo test -p voice-to-text-desktop --test desktop_integration_test`
+- Single frontend test: `cd crates/desktop/frontend && bunx vitest run src/__tests__/ipc.test.ts`
 - Frontend typecheck + prod build: `cd crates/desktop/frontend && bun run build` (`tsc -b && vite build`)
+- Android unit tests: `cd android && ./gradlew test`
 
 ## Build / launch quirks
 
-- **There is no `src-tauri/`.** `tauri.conf.json` lives at `crates/desktop/`; the Tauri CLI resolves the app only when run from `crates/desktop` (root scripts do `cd crates/desktop && ./frontend/node_modules/.bin/tauri ...`). Running the `tauri` script inside `frontend/` finds no config (empty App in `tauri info`). A `frontend/src-tauri` symlink was deliberately removed in `6ec3684` — don't re-add one.
-- `beforeDevCommand`/`beforeBuildCommand` are `bun run dev` / `bun run build`, executed by Tauri with cwd = `crates/desktop/frontend` (nearest `package.json` at/below the Tauri dir), so they run Vite, not the root scripts.
-- Package manager is **bun** (`bun.lock`; migrated from pnpm). Don't add npm/pnpm lockfiles.
-- `.cargo/config.toml` hardcodes absolute paths (`/home/hao/.local/lib`, `PKG_CONFIG_PATH=/home/hao/.local/lib/pkgconfig`) and is committed; builds on another machine/user need it adjusted. `prototype/capture_screenshots.py` has the same hardcoded-path problem.
-- `Cargo.lock` is gitignored and untracked — `git add Cargo.lock` silently does nothing.
-- `crates/desktop/gen/schemas/*.json` are tracked Tauri codegen output; regenerate via a build, never hand-edit.
-- `cargo fmt --check` **fails at HEAD** on pre-existing reflow diffs (`activation.rs`, `commands.rs`, `lib.rs`, `service.rs`, `tray.rs`). Format the files you touch; don't report those diffs as a regression.
-- `crates/desktop/ui/` is the legacy single-file HTML mock kept as design reference — not built, not served. The live UI is `frontend/`.
+- **Tauri config path**: `tauri.conf.json` lives at `crates/desktop/`; the Tauri CLI resolves only when executed from `crates/desktop` (root npm scripts run `cd crates/desktop && ./frontend/node_modules/.bin/tauri ...`). There is no `src-tauri/` directory; keep it this way.
+- **Vite delegation**: `beforeDevCommand`/`beforeBuildCommand` in `tauri.conf.json` invoke `bun run dev` / `bun run build` with cwd = `crates/desktop/frontend` (nearest `package.json`).
+- **Package manager**: Bun only (`bun.lock`). Avoid creating npm or pnpm lockfiles.
+- **Cargo.lock**: Gitignored and untracked.
+- **Tauri codegen**: `crates/desktop/gen/schemas/*.json` are auto-generated outputs; regenerate via `bun run build`, avoid manual edits.
+- **Formatting**: `cargo fmt --check` passes cleanly at HEAD; always run `cargo fmt` on touched Rust files.
+- **Reference mock**: `crates/desktop/ui/` is a legacy HTML mock kept for visual reference; active UI is in `crates/desktop/frontend/`.
+- **System paths**: `.cargo/config.toml` configures local search paths (`/home/hao/.local/lib`, `PKG_CONFIG_PATH`).
 
 ## Testing conventions
 
-- Tests are hermetic: they inject `FakeSpeechRecognizer` + `WavFileAudioSource` / `InMemoryRecordingInjector` (`crates/desktop/src/test_utils.rs`). Never add tests needing a microphone, real audio device, or the Groq API.
-- **Never call `DictationEngine::new` (or `DictationEngine::new_with_injector`) from a test.** Its default cache dir is `std::env::temp_dir()/voice_to_text_buffer` — the same Transcription History the real daemon reads — so test transcripts show up in the shipped app as rows the user cannot get rid of. Use `DictationEngine::with_cache_dir(<tempdir>)` or `crate::test_utils::create_test_service`. Deviation here is invisible to `cargo test` and only shows up in the app.
-- Layout: unit tests inline next to code; integration tests in `crates/core/tests/*.rs` (fixtures in `tests/fixtures/`) and `crates/desktop/tests/desktop_integration_test.rs`.
-- Vitest tests are IPC contract tests (`src/__tests__/ipc.test.ts`, `components.test.tsx`, jsdom). They assert exact command names and argument shapes.
-- `crates/core/examples/record_and_transcribe.rs` is a manual tracer bullet (real mic + `GROQ_API_KEY`); it is not part of `cargo test`.
+- **Hermetic test isolation**: Instantiate `DictationEngine` with an isolated directory via `DictationEngine::with_cache_dir(<tempdir>)` or `create_test_service`. Calling `DictationEngine::new` writes to `std::env::temp_dir()/voice_to_text_buffer` and pollutes the user's real transcription history.
+- **Mock audio & STT**: Inject `FakeSpeechRecognizer` and `WavFileAudioSource` / `InMemoryRecordingInjector` (`crates/desktop/src/test_utils.rs`). Keep tests independent of physical microphones, audio devices, and external Groq network calls.
+- **Layout**: Unit tests inline with code; integration tests in `crates/core/tests/` and `crates/desktop/tests/desktop_integration_test.rs`. Android unit tests in `android/app/src/test/`.
+- **IPC contract tests**: Vitest tests (`frontend/src/__tests__/ipc.test.ts`, `components.test.tsx`, jsdom) verify exact Tauri command names and payload schemas.
 
 ## Where things are wired
 
-- `crates/core`: `engine::DictationEngine` (capture → buffer → STT → inject), `audio/`, `recognizer/` (Groq `whisper-large-v3-turbo`; `fake.rs` for tests), `injector/` (clipboard save → `Ctrl+V` → restore, ADR-0002), `storage/` (history + audio buffer).
-- `crates/desktop`: `lib.rs::run()` is the real entrypoint (engine + tray + global shortcut + window wiring); `service.rs::DesktopService` owns activation + engine + state listeners; `activation.rs` is the tap/hold state machine (350 ms threshold); `commands.rs` holds IPC commands; `settings.rs` reads/writes `~/.config/voice-to-text/settings.json` (0600).
-- Audio buffers live in `std::env::temp_dir()/voice_to_text_buffer`; retention constants are 24 h max age / 6 h interval.
-- With no API key (settings or `GROQ_API_KEY`), the daemon silently falls back to `FakeSpeechRecognizer` with canned Vietnamese text — handy for manual UI checks, confusing if you expect real transcription.
-- Known gaps: `spawn_retention_worker` is called only from tests, so the 24 h auto-purge never runs in the daemon (only manual `purge_cache`); `tauri-plugin-autostart` is registered but not exposed through IPC/UI; a second daemon instance panics during setup with `HotKey already registered` instead of degrading, so kill the running instance before launching another.
+- `crates/core`:
+  - `engine::DictationEngine`: Core dictation loop (capture → buffer → STT → inject).
+  - `audio/`: Audio capture pipeline and WAV serialization (16kHz mono).
+  - `recognizer/`: Groq Whisper cloud STT (`whisper-large-v3-turbo`) and `FakeSpeechRecognizer` for tests/offline.
+  - `injector/`: Text injection via clipboard paste on desktop (ADR-0002) and accessibility/IME interfaces.
+  - `storage/`: Transcription history SQLite/JSON storage and 24h rolling audio buffer.
+  - `android/`: JNI bridge (`jni_bridge.rs`), permissions seam, and settings management for Android.
+- `crates/desktop`:
+  - `lib.rs`: Daemon entrypoint (engine, system tray, global shortcut, window orchestration).
+  - `service.rs`: `DesktopService` managing activation state machine and dictation engine.
+  - `activation.rs`: Dual-activation state machine (tap-to-toggle vs hold-to-talk, 350ms threshold).
+  - `commands.rs`: Tauri IPC command handlers.
+  - `settings.rs`: Persistent configuration at `~/.config/voice-to-text/settings.json` (0600 permissions).
+- `android/`:
+  - `VoiceInputMethodService.kt`: Native Android Voice IME (`InputMethodService`) committing text via `InputConnection` (ADR-0003).
+  - `MainActivity.kt`: Onboarding, microphone permissions, and IME enable flow.
+  - `VoiceToTextBridge.kt` / `VoiceToTextEngine.kt`: Kotlin JNI wrapper bindings to `crates/core`.
+- **Audio buffer retention**: Buffers stored at `std::env::temp_dir()/voice_to_text_buffer` (24h TTL, 6h retention interval).
+- **Offline fallback**: Missing API keys fallback silently to `FakeSpeechRecognizer` with canned Vietnamese sample text.
 
 ## Change checklist
 
-- New Tauri command: implement in `commands.rs`, register in `invoke_handler` (`lib.rs`), add to the `safeInvoke` mock switch in `frontend/src/utils/ipc.ts` (browser dev preview), mirror the DTO in `frontend/src/types.ts`, and extend the Vitest contract tests.
-- Any **core/plugin API called from JS** (`event.listen`, `window.startDragging`, …) needs an explicit grant in `crates/desktop/capabilities/default.json`, otherwise Tauri v2 denies it at runtime and the webview silently stops reacting. Rebuild to regenerate the tracked `gen/schemas/capabilities.json`.
-- Frontend is a Vite MPA: `index.html` → `src/main.tsx` (dashboard), `indicator.html` → `src/indicator.tsx` (overlay). New pages must be added to `rollupOptions.input` in `vite.config.ts`. `withGlobalTauri` is `false` — import from `@tauri-apps/api`.
-- The indicator window is transparent, always-on-top, `focusable: false`; the global `Escape` shortcut is registered only while a dictation session is active (`lib.rs`). Don't register it unconditionally.
-- UI copy and test fixtures are in **Vietnamese** — keep new strings Vietnamese. Styling must follow the vendored `minimalist-ui` skill (`.agents/skills/minimalist-ui`, symlinked into `.claude/` and `.hermes/`): off-black `#111111`, warm bone `#F7F6F3`, muted pastels, no gradients/heavy shadows, no generic icon libraries. `prototype/*.html` + `prototype/screenshots/` are the visual references.
-- Product vocabulary is fixed by `CONTEXT.md` (use "Dictation Session", "Audio Buffer", "Text Injection", …) and decisions live in `docs/adr/`. Surface ADR conflicts instead of silently overriding.
-- No CI, no pre-commit hooks, no task runner: nothing enforces fmt/clippy/tests, so run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `bun run test` yourself. Commits use conventional prefixes (`feat:`, `fix:`, `docs:`, `build:`, `style:`, `refactor:`); PRs target `master`. Linux system deps and toolchains (Rust 1.75+, bun 1.1+) are listed in `README.md`.
+- **New Tauri command**:
+  1. Implement in `crates/desktop/src/commands.rs`.
+  2. Register in `invoke_handler` in `crates/desktop/src/lib.rs`.
+  3. Add mock handler to `safeInvoke` in `crates/desktop/frontend/src/utils/ipc.ts`.
+  4. Mirror TypeScript interface in `crates/desktop/frontend/src/types.ts`.
+  5. Add IPC contract assertion in Vitest.
+- **Tauri permissions & capabilities**: JS calls to Tauri core/plugin APIs require explicit grants in `crates/desktop/capabilities/default.json`. Rebuild to regenerate `gen/schemas/capabilities.json`.
+- **Frontend MPA routes**: Multi-page app entries (`index.html` → dashboard, `indicator.html` → pill overlay) configured in `crates/desktop/frontend/vite.config.ts`.
+- **Dictation indicator overlay**: Window is transparent, always-on-top, and non-focusable. Register the global `Escape` cancel hotkey strictly while dictation is active; unregister on session termination.
+- **UI styling & localization**:
+  - All user-facing copy and error messages are in **Vietnamese**.
+  - Styling follows `minimalist-ui`: `#111111` off-black, `#F7F6F3` warm bone surface, muted accents, flat borders, no gradients or heavy drop shadows.
+- **Domain vocabulary**: Stick to canonical terms from `CONTEXT.md` ("Dictation Session", "Audio Buffer", "Text Injection"). Consult ADRs before altering architectural seams.
+- **Pre-commit verification**: Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `bun run test`, and `(cd android && ./gradlew test)`. Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
 
-## Agent skills
+## Context pointers
 
-### Issue tracker
-
-Issues are tracked as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Using canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context layout (`CONTEXT.md` + `docs/adr/` at repo root). See `docs/agents/domain.md`.
+- `Issue tracking`: Local ticket specs at `.scratch/<feature>/issues/<NN>-<slug>.md`. Process: [`docs/agents/issue-tracker.md`](file:///home/hao/orca/projects/voice-to-text/docs/agents/issue-tracker.md).
+- `Triage states`: Canonical labels (`needs-triage`, `ready-for-agent`, `ready-for-human`, `wontfix`). Rules: [`docs/agents/triage-labels.md`](file:///home/hao/orca/projects/voice-to-text/docs/agents/triage-labels.md).
+- `Domain context`: Ubiquitous language and constraints in `CONTEXT.md`; architectural decisions in `docs/adr/`. Guidelines: [`docs/agents/domain.md`](file:///home/hao/orca/projects/voice-to-text/docs/agents/domain.md).
