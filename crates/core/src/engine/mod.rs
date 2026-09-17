@@ -106,25 +106,30 @@ impl DictationEngine {
 
         // Save raw audio to disk buffer PRIOR to calling cloud STT
         let (session_id, audio_path) = self.storage.save_audio(&audio)?;
-        self.last_session = Some(LastSession {
-            session_id: session_id.clone(),
-            audio_buffer: audio.clone(),
-            audio_file_path: audio_path.clone(),
-        });
 
         match self.recognizer.transcribe(&audio).await {
             Ok(transcript) => {
                 let duration_sec = audio.duration_seconds();
                 self.storage.record_success(
                     &session_id,
-                    Some(audio_path),
+                    Some(audio_path.clone()),
                     duration_sec,
                     &transcript,
                 )?;
+                self.last_session = Some(LastSession {
+                    session_id,
+                    audio_buffer: audio,
+                    audio_file_path: audio_path,
+                });
                 Ok(transcript)
             }
             Err(err) => {
-                // Audio buffer remains safely preserved on disk and in memory
+                // Audio buffer remains safely preserved on disk and in state for zero re-speaking
+                self.last_session = Some(LastSession {
+                    session_id,
+                    audio_buffer: audio,
+                    audio_file_path: audio_path,
+                });
                 Err(DictationError::Recognizer(err))
             }
         }
@@ -139,7 +144,15 @@ impl DictationEngine {
             .as_ref()
             .ok_or(DictationError::NoPreviousSession)?;
 
-        let audio = last.audio_buffer.clone();
+        // Prioritize loading from persisted disk buffer if present, otherwise use in-memory buffer
+        let audio = if last.audio_file_path.exists() {
+            self.storage
+                .load_audio(&last.audio_file_path)
+                .unwrap_or_else(|_| last.audio_buffer.clone())
+        } else {
+            last.audio_buffer.clone()
+        };
+
         let session_id = last.session_id.clone();
         let audio_path = last.audio_file_path.clone();
 
@@ -184,6 +197,8 @@ impl DictationEngine {
     /// records to unlink expired audio while indefinitely preserving text transcripts.
     pub fn purge_audio_cache(&mut self) -> Result<CacheStats, DictationError> {
         let stats = self.storage.purge_audio_cache()?;
+        // Clear last session since its audio file has been purged
+        self.last_session = None;
         Ok(stats)
     }
 

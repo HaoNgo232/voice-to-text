@@ -87,7 +87,11 @@ async fn test_retention_policy_24h_purges_old_keeps_new_and_preserves_text_histo
     // Session 1: Old session
     engine.start_session().expect("start 1");
     engine.stop_and_transcribe().await.expect("transcribe 1");
-    let old_audio_path = engine.last_audio_path().unwrap().to_path_buf();
+    let old_audio_path = engine
+        .history()
+        .last()
+        .and_then(|r| r.audio_file_path.clone())
+        .expect("audio path 1");
     assert!(old_audio_path.exists());
 
     // Session 2: New session
@@ -98,7 +102,11 @@ async fn test_retention_policy_24h_purges_old_keeps_new_and_preserves_text_histo
 
     engine.start_session().expect("start 2");
     engine.stop_and_transcribe().await.expect("transcribe 2");
-    let new_audio_path = engine.last_audio_path().unwrap().to_path_buf();
+    let new_audio_path = engine
+        .history()
+        .last()
+        .and_then(|r| r.audio_file_path.clone())
+        .expect("audio path 2");
     assert!(new_audio_path.exists());
 
     // Age old_audio_path to 25 hours ago
@@ -157,7 +165,11 @@ async fn test_purge_audio_cache_immediate_cleanup() {
 
     engine.start_session().expect("start 1");
     engine.stop_and_transcribe().await.expect("transcribe 1");
-    let path1 = engine.last_audio_path().unwrap().to_path_buf();
+    let path1 = engine
+        .history()
+        .first()
+        .and_then(|r| r.audio_file_path.clone())
+        .expect("path 1");
 
     let source2 = WavFileAudioSource::from_file(&fixture_path).expect("source 2");
     recognizer.set_canned_text("Câu số hai");
@@ -166,7 +178,11 @@ async fn test_purge_audio_cache_immediate_cleanup() {
 
     engine.start_session().expect("start 2");
     engine.stop_and_transcribe().await.expect("transcribe 2");
-    let path2 = engine.last_audio_path().unwrap().to_path_buf();
+    let path2 = engine
+        .history()
+        .last()
+        .and_then(|r| r.audio_file_path.clone())
+        .expect("path 2");
 
     assert!(path1.exists());
     assert!(path2.exists());
@@ -203,7 +219,11 @@ async fn test_background_retention_worker_execution() {
 
     engine.start_session().expect("start");
     engine.stop_and_transcribe().await.expect("transcribe");
-    let audio_path = engine.last_audio_path().unwrap().to_path_buf();
+    let audio_path = engine
+        .history()
+        .last()
+        .and_then(|r| r.audio_file_path.clone())
+        .expect("audio path");
     assert!(audio_path.exists());
 
     // Backdate file to 30 hours ago

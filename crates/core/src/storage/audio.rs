@@ -68,35 +68,7 @@ impl AudioBufferStorage {
     /// Immediately deletes all cached audio files in the audio buffer directory
     /// and returns the reclaimed byte count and number of removed files.
     pub fn purge_audio_cache(&self) -> Result<CacheStats, StorageError> {
-        let mut stats = CacheStats::default();
-
-        if !self.audio_dir.exists() {
-            return Ok(stats);
-        }
-
-        let entries = fs::read_dir(&self.audio_dir)?;
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-
-            if path.is_file() {
-                let is_wav = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.eq_ignore_ascii_case("wav"))
-                    .unwrap_or(false);
-
-                if is_wav {
-                    let file_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                    if let Ok(()) = fs::remove_file(&path) {
-                        stats.files_removed += 1;
-                        stats.bytes_reclaimed += file_size;
-                    }
-                }
-            }
-        }
-
-        Ok(stats)
+        self.purge_expired(Duration::ZERO)
     }
 
     /// Scans and purges audio buffer files older than `max_age` (e.g. 24 hours).
