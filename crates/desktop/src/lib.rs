@@ -1,12 +1,13 @@
 pub mod activation;
 pub mod service;
+pub mod test_utils;
 pub mod tray;
 
 pub use activation::{
     ActivationAction, ActivationState, ActivationStateMachine, ShortcutEvent, DEFAULT_TAP_THRESHOLD,
 };
 pub use service::DesktopService;
-pub use tray::setup_tray;
+pub use tray::{setup_tray, show_main_window};
 
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -50,6 +51,18 @@ pub fn run() {
     let engine = build_production_engine().expect("Failed to initialize dictation engine");
     let service = Arc::new(DesktopService::new(Arc::new(Mutex::new(engine))));
 
+    // Sequential asynchronous FIFO queue for global shortcut events
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<ShortcutEvent>(64);
+
+    let service_worker = service.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = event_rx.recv().await {
+            if let Err(err) = service_worker.handle_shortcut_event(event).await {
+                tracing::error!("Failed to handle shortcut event: {err}");
+            }
+        }
+    });
+
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -58,16 +71,15 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler({
-                    let service = service.clone();
+                    let event_tx = event_tx.clone();
                     move |_app, _shortcut, event| {
                         let shortcut_event = match event.state() {
                             ShortcutState::Pressed => ShortcutEvent::Pressed,
                             ShortcutState::Released => ShortcutEvent::Released,
                         };
-                        let service = service.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let _ = service.handle_shortcut_event(shortcut_event).await;
-                        });
+                        if let Err(err) = event_tx.try_send(shortcut_event) {
+                            tracing::error!("Failed to enqueue shortcut event: {err}");
+                        }
                     }
                 })
                 .build(),

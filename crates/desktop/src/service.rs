@@ -9,7 +9,7 @@ use voice_to_text_core::error::DictationError;
 use crate::activation::{ActivationAction, ActivationState, ActivationStateMachine, ShortcutEvent};
 
 /// Desktop background service coordinating the global hotkey state machine,
-/// audio recording, Groq transcription, and text injection.
+/// dictation session lifecycle, Groq transcription, and text injection.
 pub struct DesktopService {
     state_machine: Mutex<ActivationStateMachine>,
     engine: Arc<Mutex<DictationEngine>>,
@@ -24,7 +24,8 @@ impl DesktopService {
         }
     }
 
-    /// Creates a new `DesktopService` with a custom tap threshold.
+    /// Creates a new `DesktopService` with a custom tap threshold duration
+    /// for distinguishing between Push-to-Talk and Toggle activation modes.
     pub fn with_tap_threshold(
         engine: Arc<Mutex<DictationEngine>>,
         tap_threshold: std::time::Duration,
@@ -65,11 +66,11 @@ impl DesktopService {
         };
 
         match action {
-            ActivationAction::StartRecording => {
-                info!("Global hotkey triggered: starting audio capture");
+            ActivationAction::StartSession => {
+                info!("Global hotkey triggered: starting audio capture for dictation session");
                 let mut engine = self.engine.lock().await;
-                if let Err(err) = engine.start_recording() {
-                    error!("Failed to start recording: {err}");
+                if let Err(err) = engine.trigger_press() {
+                    error!("Failed to start dictation session: {err}");
                     let mut sm = self.state_machine.lock().await;
                     sm.reset();
                     return Err(err);
@@ -77,9 +78,9 @@ impl DesktopService {
             }
 
             ActivationAction::StopAndTranscribe => {
-                info!("Global hotkey finalized: stopping recording, transcribing, and injecting");
+                info!("Global hotkey finalized: stopping dictation session, transcribing, and injecting");
                 let mut engine = self.engine.lock().await;
-                match engine.stop_and_transcribe().await {
+                match engine.trigger_release().await {
                     Ok(text) => {
                         info!("Transcription and injection succeeded: '{text}'");
                     }
@@ -98,7 +99,7 @@ impl DesktopService {
         Ok(action)
     }
 
-    /// Re-submits the last recorded audio session without re-speaking.
+    /// Re-submits the last Audio Buffer from the previous Dictation Session without re-speaking.
     pub async fn retry_last(&self) -> Result<String, DictationError> {
         let mut engine = self.engine.lock().await;
         engine.retry_last().await
@@ -108,37 +109,16 @@ impl DesktopService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::{create_test_service, create_test_service_with_recognizer};
     use std::time::Duration;
     use tempfile::tempdir;
-    use voice_to_text_core::audio::{AudioBuffer, WavFileAudioSource};
-    use voice_to_text_core::injector::InMemoryRecordingInjector;
     use voice_to_text_core::recognizer::FakeSpeechRecognizer;
-
-    fn create_test_service(
-        canned_text: &str,
-    ) -> (
-        DesktopService,
-        Arc<InMemoryRecordingInjector>,
-        tempfile::TempDir,
-    ) {
-        let temp_dir = tempdir().expect("tempdir");
-        let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
-        let source = WavFileAudioSource::new(dummy_buffer);
-        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(canned_text));
-        let injector = Arc::new(InMemoryRecordingInjector::new());
-
-        let engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
-            .expect("engine")
-            .with_injector(injector.clone());
-
-        let service = DesktopService::new(Arc::new(Mutex::new(engine)));
-        (service, injector, temp_dir)
-    }
 
     #[tokio::test]
     async fn test_service_push_to_talk_workflow() {
         let text = "Việt Nam đất nước tuyệt vời.";
-        let (service, injector, _temp_dir) = create_test_service(text);
+        let temp_dir = tempdir().expect("tempdir");
+        let (service, injector) = create_test_service(text, temp_dir.path());
         let t0 = Instant::now();
 
         // 1. User presses and holds Ctrl+Space
@@ -146,7 +126,7 @@ mod tests {
             .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
             .await
             .expect("press");
-        assert_eq!(act1, ActivationAction::StartRecording);
+        assert_eq!(act1, ActivationAction::StartSession);
 
         // Verify engine is recording
         {
@@ -172,7 +152,7 @@ mod tests {
         assert_eq!(injector.count(), 1);
         assert_eq!(injector.last_injected().as_deref(), Some(text));
 
-        // Engine is no longer recording
+        // Engine session is no longer active
         {
             let engine = service.engine.lock().await;
             assert!(!engine.is_recording());
@@ -184,7 +164,8 @@ mod tests {
     #[tokio::test]
     async fn test_service_toggle_mode_workflow() {
         let text = "Chế độ toggle hoạt động chính xác.";
-        let (service, injector, _temp_dir) = create_test_service(text);
+        let temp_dir = tempdir().expect("tempdir");
+        let (service, injector) = create_test_service(text, temp_dir.path());
         let t0 = Instant::now();
 
         // 1. User taps Ctrl+Space (press & quick release < 350ms)
@@ -192,17 +173,17 @@ mod tests {
             .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
             .await
             .expect("press");
-        assert_eq!(act1, ActivationAction::StartRecording);
+        assert_eq!(act1, ActivationAction::StartSession);
 
         let act2 = service
             .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(100))
             .await
             .expect("quick release");
-        assert_eq!(act2, ActivationAction::None); // Remains recording!
+        assert_eq!(act2, ActivationAction::None); // Remains active session!
 
         assert!(matches!(
             service.current_activation_state().await,
-            ActivationState::ToggleRecording
+            ActivationState::ToggleActive
         ));
 
         // 2. User taps again 3 seconds later to stop
@@ -229,19 +210,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_service_with_custom_tap_threshold() {
+        let temp_dir = tempdir().expect("tempdir");
+        let (base_service, _injector) =
+            create_test_service("Ngưỡng tap tùy chỉnh.", temp_dir.path());
+        let engine = base_service.engine();
+        let custom_service = DesktopService::with_tap_threshold(engine, Duration::from_millis(600));
+        let t0 = Instant::now();
+
+        // Quick release at 450ms is below custom 600ms threshold -> stays ToggleActive
+        custom_service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("press");
+        custom_service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(450))
+            .await
+            .expect("release");
+        assert_eq!(
+            custom_service.current_activation_state().await,
+            ActivationState::ToggleActive
+        );
+    }
+
+    #[tokio::test]
     async fn test_service_error_resets_state_and_enables_retry() {
         let temp_dir = tempdir().expect("tempdir");
-        let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
-        let source = WavFileAudioSource::new(dummy_buffer);
         let recognizer = Arc::new(FakeSpeechRecognizer::with_error("Cloud API unreachable"));
-        let injector = Arc::new(InMemoryRecordingInjector::new());
-
-        let engine =
-            DictationEngine::with_cache_dir(Box::new(source), recognizer.clone(), temp_dir.path())
-                .expect("engine")
-                .with_injector(injector.clone());
-
-        let service = DesktopService::new(Arc::new(Mutex::new(engine)));
+        let (service, injector) =
+            create_test_service_with_recognizer(recognizer.clone(), temp_dir.path());
         let t0 = Instant::now();
 
         // Push-to-Talk
@@ -261,7 +258,7 @@ mod tests {
             ActivationState::Idle
         );
 
-        // Zero re-speaking: configure recognizer to succeed now and retry
+        // Zero re-speaking: configure recognizer to succeed now and retry from Audio Buffer
         recognizer.set_canned_text("Đã khôi phục sau lỗi mạng!");
         let retried = service.retry_last().await.expect("retry");
         assert_eq!(retried, "Đã khôi phục sau lỗi mạng!");

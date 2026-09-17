@@ -34,11 +34,11 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_OPEN_SETTINGS => {
                 info!("Tray menu: Open Settings");
-                show_or_create_window(app, None);
+                show_main_window(app);
             }
             MENU_VIEW_HISTORY => {
                 info!("Tray menu: View History");
-                show_or_create_window(app, Some("history"));
+                show_main_window(app);
             }
             MENU_QUIT => {
                 info!("Tray menu: Quit");
@@ -62,20 +62,16 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-/// Shows the main settings/history window without stealing focus on initial boot.
-pub fn show_or_create_window<R: Runtime>(app: &AppHandle<R>, section: Option<&str>) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+fn focus_window<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
 
-        if let Some(sec) = section {
-            if sec == "history" {
-                let _ = window.eval(
-                    "if (window.scrollToHistory) { window.scrollToHistory(); } else { const el = document.getElementById('history-panel') || document.querySelector('.card:last-child'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }",
-                );
-            }
-        }
+/// Shows the main window and brings it to focus.
+pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        focus_window(&window);
     } else {
         error!("Main window not found in app handle");
     }
@@ -87,9 +83,7 @@ pub fn toggle_window_visibility<R: Runtime>(app: &AppHandle<R>) {
         if window.is_visible().unwrap_or(false) {
             let _ = window.hide();
         } else {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+            focus_window(&window);
         }
     }
 }

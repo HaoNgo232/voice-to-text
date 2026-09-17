@@ -1,29 +1,14 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
-use tokio::sync::Mutex;
 
-use voice_to_text_core::audio::{AudioBuffer, WavFileAudioSource};
-use voice_to_text_core::engine::DictationEngine;
-use voice_to_text_core::injector::InMemoryRecordingInjector;
-use voice_to_text_core::recognizer::FakeSpeechRecognizer;
-
-use voice_to_text_desktop::{ActivationAction, ActivationState, DesktopService, ShortcutEvent};
+use voice_to_text_desktop::test_utils::create_test_service;
+use voice_to_text_desktop::{ActivationAction, ActivationState, ShortcutEvent};
 
 #[tokio::test]
 async fn test_desktop_dual_activation_push_to_talk_and_toggle() {
     let temp_dir = tempdir().expect("tempdir");
-    let dummy_buffer = AudioBuffer::new(16000, 1, vec![1, 2, 3]);
-    let source = WavFileAudioSource::new(dummy_buffer);
     let canned = "Tích hợp desktop daemon và hotkey toàn hệ thống.";
-    let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(canned));
-    let injector = Arc::new(InMemoryRecordingInjector::new());
-
-    let engine = DictationEngine::with_cache_dir(Box::new(source), recognizer, temp_dir.path())
-        .expect("engine")
-        .with_injector(injector.clone());
-
-    let service = DesktopService::new(Arc::new(Mutex::new(engine)));
+    let (service, injector) = create_test_service(canned, temp_dir.path());
     let t0 = Instant::now();
 
     // 1. Push-to-Talk execution (Hold > 350ms)
@@ -31,7 +16,7 @@ async fn test_desktop_dual_activation_push_to_talk_and_toggle() {
         .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
         .await
         .expect("press");
-    assert_eq!(act_press, ActivationAction::StartRecording);
+    assert_eq!(act_press, ActivationAction::StartSession);
 
     let act_release = service
         .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(500))
@@ -52,7 +37,7 @@ async fn test_desktop_dual_activation_push_to_talk_and_toggle() {
         .handle_shortcut_event_at(ShortcutEvent::Pressed, t1)
         .await
         .expect("tap start");
-    assert_eq!(act_tap_start, ActivationAction::StartRecording);
+    assert_eq!(act_tap_start, ActivationAction::StartSession);
 
     let act_tap_release = service
         .handle_shortcut_event_at(ShortcutEvent::Released, t1 + Duration::from_millis(150))
@@ -61,7 +46,7 @@ async fn test_desktop_dual_activation_push_to_talk_and_toggle() {
     assert_eq!(act_tap_release, ActivationAction::None);
     assert!(matches!(
         service.current_activation_state().await,
-        ActivationState::ToggleRecording
+        ActivationState::ToggleActive
     ));
 
     let t2 = t1 + Duration::from_secs(4);

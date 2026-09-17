@@ -16,9 +16,9 @@ pub enum ShortcutEvent {
 pub enum ActivationAction {
     /// No engine transition required.
     None,
-    /// Instruct engine to begin recording audio immediately.
-    StartRecording,
-    /// Instruct engine to stop recording, persist audio buffer, transcribe, and inject text.
+    /// Instruct engine to begin dictation session immediately.
+    StartSession,
+    /// Instruct engine to stop dictation session, persist Audio Buffer, transcribe, and inject text.
     StopAndTranscribe,
 }
 
@@ -27,12 +27,12 @@ pub enum ActivationAction {
 pub enum ActivationState {
     /// System is idle, not capturing audio.
     Idle,
-    /// Hotkey was pressed; recording has started immediately to preserve audio,
+    /// Hotkey was pressed; dictation session has started immediately to preserve audio,
     /// waiting for release or threshold to differentiate between Tap and Hold.
     PressPending { pressed_at: Instant },
-    /// Quick tap confirmed (< threshold); recording continues until user taps again.
-    ToggleRecording,
-    /// Toggle recording was stopped on key press; waiting for key release before returning to Idle.
+    /// Quick tap confirmed (< threshold); dictation session continues until user taps again.
+    ToggleActive,
+    /// Toggle session was stopped on key press; waiting for key release before returning to Idle.
     ReleasePendingAfterStop { stopped_at: Instant },
 }
 
@@ -40,9 +40,9 @@ pub enum ActivationState {
 ///
 /// Behavior:
 /// - Quick Tap: pressing and releasing `Ctrl + Space` within `tap_threshold` transitions
-///   to `ToggleRecording`, keeping the microphone open until another tap stops it.
+///   to `ToggleActive`, keeping the microphone open until another tap stops it.
 /// - Hold (Push-to-Talk): pressing and holding `Ctrl + Space` beyond `tap_threshold`
-///   maintains recording until the key is released, automatically finalising and transcribing.
+///   maintains dictation session until the key is released, automatically finalising and transcribing.
 /// - OS Key Repeat Resilience: repeated `Pressed` events while holding do not reset state.
 #[derive(Debug, Clone)]
 pub struct ActivationStateMachine {
@@ -70,11 +70,11 @@ impl ActivationStateMachine {
         self.state
     }
 
-    /// Returns true if audio recording should currently be active.
-    pub fn is_recording(&self) -> bool {
+    /// Returns true if a dictation session is currently active.
+    pub fn is_session_active(&self) -> bool {
         matches!(
             self.state,
-            ActivationState::PressPending { .. } | ActivationState::ToggleRecording
+            ActivationState::PressPending { .. } | ActivationState::ToggleActive
         )
     }
 
@@ -98,7 +98,7 @@ impl ActivationStateMachine {
         match (self.state, event) {
             (ActivationState::Idle, ShortcutEvent::Pressed) => {
                 self.state = ActivationState::PressPending { pressed_at: now };
-                ActivationAction::StartRecording
+                ActivationAction::StartSession
             }
 
             (ActivationState::Idle, ShortcutEvent::Released) => {
@@ -116,8 +116,8 @@ impl ActivationStateMachine {
             (ActivationState::PressPending { pressed_at }, ShortcutEvent::Released) => {
                 let elapsed = now.saturating_duration_since(pressed_at);
                 if elapsed < self.tap_threshold {
-                    // Tap detected: Keep recording in Toggle mode!
-                    self.state = ActivationState::ToggleRecording;
+                    // Tap detected: Keep session active in Toggle mode!
+                    self.state = ActivationState::ToggleActive;
                     ActivationAction::None
                 } else {
                     // Hold detected: Push-to-Talk completed on key release!
@@ -126,15 +126,15 @@ impl ActivationStateMachine {
                 }
             }
 
-            (ActivationState::ToggleRecording, ShortcutEvent::Pressed) => {
-                // Second tap to stop toggle recording:
-                // Immediately stop recording and transcribe, wait for key release
+            (ActivationState::ToggleActive, ShortcutEvent::Pressed) => {
+                // Second tap to stop toggle session:
+                // Immediately stop session and transcribe, wait for key release
                 self.state = ActivationState::ReleasePendingAfterStop { stopped_at: now };
                 ActivationAction::StopAndTranscribe
             }
 
-            (ActivationState::ToggleRecording, ShortcutEvent::Released) => {
-                // Extraneous release during toggle recording
+            (ActivationState::ToggleActive, ShortcutEvent::Released) => {
+                // Extraneous release during toggle session
                 ActivationAction::None
             }
 
@@ -149,7 +149,7 @@ impl ActivationStateMachine {
                 // treat it as a fresh press instead of dropped release
                 if now.saturating_duration_since(stopped_at) > self.tap_threshold {
                     self.state = ActivationState::PressPending { pressed_at: now };
-                    ActivationAction::StartRecording
+                    ActivationAction::StartSession
                 } else {
                     ActivationAction::None
                 }
@@ -167,7 +167,7 @@ mod tests {
         let sm = ActivationStateMachine::default();
         assert_eq!(sm.state(), ActivationState::Idle);
         assert!(sm.is_idle());
-        assert!(!sm.is_recording());
+        assert!(!sm.is_session_active());
     }
 
     #[test]
@@ -175,10 +175,10 @@ mod tests {
         let mut sm = ActivationStateMachine::new(Duration::from_millis(350));
         let t0 = Instant::now();
 
-        // 1. Initial Press -> Starts recording immediately
+        // 1. Initial Press -> Starts dictation session immediately
         let act1 = sm.handle_event_at(ShortcutEvent::Pressed, t0);
-        assert_eq!(act1, ActivationAction::StartRecording);
-        assert!(sm.is_recording());
+        assert_eq!(act1, ActivationAction::StartSession);
+        assert!(sm.is_session_active());
         assert!(!sm.is_idle());
 
         // 2. OS Key repeats while held -> Ignored
@@ -186,14 +186,14 @@ mod tests {
         assert_eq!(act_rep1, ActivationAction::None);
         let act_rep2 = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(250));
         assert_eq!(act_rep2, ActivationAction::None);
-        assert!(sm.is_recording());
+        assert!(sm.is_session_active());
 
         // 3. Released after 1000ms (>= 350ms) -> Push-to-Talk auto-submits
         let act_rel = sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(1000));
         assert_eq!(act_rel, ActivationAction::StopAndTranscribe);
         assert_eq!(sm.state(), ActivationState::Idle);
         assert!(sm.is_idle());
-        assert!(!sm.is_recording());
+        assert!(!sm.is_session_active());
     }
 
     #[test]
@@ -203,21 +203,21 @@ mod tests {
 
         // 1. Quick tap press at t0
         let act1 = sm.handle_event_at(ShortcutEvent::Pressed, t0);
-        assert_eq!(act1, ActivationAction::StartRecording);
-        assert!(sm.is_recording());
+        assert_eq!(act1, ActivationAction::StartSession);
+        assert!(sm.is_session_active());
 
-        // 2. Quick tap release at t0 + 100ms (< 350ms) -> Transitions to ToggleRecording
+        // 2. Quick tap release at t0 + 100ms (< 350ms) -> Transitions to ToggleActive
         let act2 = sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(100));
-        assert_eq!(act2, ActivationAction::None); // Keep recording!
-        assert_eq!(sm.state(), ActivationState::ToggleRecording);
-        assert!(sm.is_recording());
+        assert_eq!(act2, ActivationAction::None); // Keep session active!
+        assert_eq!(sm.state(), ActivationState::ToggleActive);
+        assert!(sm.is_session_active());
 
         // 3. User speaks for 3 seconds; extraneous release ignored
         let act3 = sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(1500));
         assert_eq!(act3, ActivationAction::None);
-        assert_eq!(sm.state(), ActivationState::ToggleRecording);
+        assert_eq!(sm.state(), ActivationState::ToggleActive);
 
-        // 4. Second tap press at t0 + 3500ms -> Stops recording and transcribes!
+        // 4. Second tap press at t0 + 3500ms -> Stops session and transcribes!
         let act4 = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(3500));
         assert_eq!(act4, ActivationAction::StopAndTranscribe);
         assert_eq!(
@@ -226,7 +226,7 @@ mod tests {
                 stopped_at: t0 + Duration::from_millis(3500)
             }
         );
-        assert!(!sm.is_recording());
+        assert!(!sm.is_session_active());
 
         // 5. Release from second tap at t0 + 3600ms -> Returns to Idle
         let act5 = sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(3600));
@@ -247,11 +247,11 @@ mod tests {
     fn test_reset_returns_to_idle() {
         let mut sm = ActivationStateMachine::default();
         sm.handle_event(ShortcutEvent::Pressed);
-        assert!(sm.is_recording());
+        assert!(sm.is_session_active());
 
         sm.reset();
         assert!(sm.is_idle());
-        assert!(!sm.is_recording());
+        assert!(!sm.is_session_active());
     }
 
     #[test]
@@ -269,7 +269,7 @@ mod tests {
 
         // After 600ms (> 350ms threshold), user presses again
         let act = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(2600));
-        assert_eq!(act, ActivationAction::StartRecording);
-        assert!(sm.is_recording());
+        assert_eq!(act, ActivationAction::StartSession);
+        assert!(sm.is_session_active());
     }
 }
