@@ -16,13 +16,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "21"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -31,11 +28,19 @@ jobs:
 
       - name: Locate Android NDK & Configure Cargo Cross-Compilation
         run: |
-          # Find latest installed NDK in SDK directory, or install if missing
-          NDK_DIR=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          # Use pre-installed Android SDK on ubuntu-latest
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+
+          # Locate NDK or install via sdkmanager
+          NDK_DIR=""
+          if [ -d "$ANDROID_HOME/ndk" ]; then
+            NDK_DIR=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          fi
           if [ -z "$NDK_DIR" ]; then
             echo "Installing NDK via sdkmanager..."
-            yes | sdkmanager --install "ndk;27.2.12479018"
+            SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager | head -n 1)
+            yes | "$SDKMANAGER" --install "ndk;27.2.12479018"
             NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
           fi
           echo "Using Android NDK at: $NDK_DIR"
