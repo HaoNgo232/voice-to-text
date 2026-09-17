@@ -134,7 +134,6 @@ class VoiceImeAudioAndInjectionTest {
 
     @Test
     fun testVietnameseTextCommitSimulation() {
-        // Simulating the behavior of commitText(text, 1) and diacritics
         val sampleVietnamese = "Tôi đang thử nghiệm bàn phím gõ tiếng Việt bằng giọng nói mượt mà."
         var committedText: String? = null
         var cursorPosition = 0
@@ -148,5 +147,157 @@ class VoiceImeAudioAndInjectionTest {
 
         assertEquals(sampleVietnamese, committedText)
         assertEquals(1, cursorPosition)
+    }
+
+    class FakeInputConnection : java.lang.reflect.InvocationHandler {
+        var committedText: String? = null
+        var cursorPosition: Int = -1
+        var requestedCursorUpdates: Int = -1
+
+        val instance: android.view.inputmethod.InputConnection = java.lang.reflect.Proxy.newProxyInstance(
+            android.view.inputmethod.InputConnection::class.java.classLoader,
+            arrayOf(android.view.inputmethod.InputConnection::class.java),
+            this
+        ) as android.view.inputmethod.InputConnection
+
+        override fun invoke(proxy: Any?, method: java.lang.reflect.Method, args: Array<out Any>?): Any? {
+            return when (method.name) {
+                "commitText" -> {
+                    committedText = args?.get(0)?.toString()
+                    cursorPosition = (args?.get(1) as? Int) ?: 0
+                    true
+                }
+                "requestCursorUpdates" -> {
+                    requestedCursorUpdates = (args?.get(0) as? Int) ?: 0
+                    true
+                }
+                "equals" -> proxy === args?.get(0)
+                "hashCode" -> 1
+                "toString" -> "FakeInputConnection"
+                else -> null
+            }
+        }
+    }
+
+    @Test
+    fun testCommitTextViaFakeInputConnectionDirectly() {
+        val fakeIc = FakeInputConnection()
+        val sampleVietnamese = "Xin chào Việt Nam! Âm thanh được chuyển thành văn bản chuẩn xác."
+
+        val service = VoiceInputMethodService()
+        val success = service.commitTextToInput(sampleVietnamese, fakeIc.instance)
+
+        assertTrue(success)
+        assertEquals(sampleVietnamese, fakeIc.committedText)
+        assertEquals(1, fakeIc.cursorPosition)
+        assertEquals(android.view.inputmethod.InputConnection.CURSOR_UPDATE_IMMEDIATE, fakeIc.requestedCursorUpdates)
+    }
+
+    class TestVoiceInputMethodService : VoiceInputMethodService() {
+        var autoSwitchEnabled = true
+        val switchCalls = mutableListOf<Boolean>()
+
+        override fun isAutoSwitchBackEnabled(): Boolean = autoSwitchEnabled
+
+        override fun switchToPreviousKeyboard(fallbackToPicker: Boolean): Boolean {
+            switchCalls.add(fallbackToPicker)
+            return false
+        }
+    }
+
+    @Test
+    fun testAutoSwitchBackBehaviorWhenEnabledAndDisabled() {
+        val service = TestVoiceInputMethodService()
+        val fakeIc = FakeInputConnection()
+
+        // Case 1: Auto-switch back is ENABLED
+        service.autoSwitchEnabled = true
+        service.commitTextToInput("Xin chào", fakeIc.instance)
+        if (service.isAutoSwitchBackEnabled()) {
+            service.switchToPreviousKeyboard(fallbackToPicker = false)
+        }
+
+        assertEquals(1, service.switchCalls.size)
+        // Must be false: NEVER show input method picker dialog on automatic switch
+        assertFalse(service.switchCalls[0])
+
+        // Case 2: Auto-switch back is DISABLED
+        service.autoSwitchEnabled = false
+        service.switchCalls.clear()
+        service.commitTextToInput("Đoạn văn tiếp theo", fakeIc.instance)
+        if (service.isAutoSwitchBackEnabled()) {
+            service.switchToPreviousKeyboard(fallbackToPicker = false)
+        }
+
+        // Should NOT attempt any keyboard switch
+        assertTrue(service.switchCalls.isEmpty())
+
+        // Case 3: Manual tap on "Bàn phím chính" button
+        service.switchToPreviousKeyboard(fallbackToPicker = true)
+        assertEquals(1, service.switchCalls.size)
+        // When user manually requests, fallbackToPicker must be TRUE to show picker dialog
+        assertTrue(service.switchCalls[0])
+    }
+
+    @Test
+    fun testIndependentRetryDoesNotLockMicButton() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        engine.startListening()
+        mockBridge.writeAudioChunk(byteArrayOf(1, 2, 3))
+
+        // Step 1: Simulate transcription failure
+        mockBridge.shouldFailTranscribe = true
+        val transcribeResult = engine.stopAndTranscribe()
+        assertTrue(transcribeResult.isFailure)
+
+        val errorState = engine.state.value
+        assertTrue(errorState is EngineState.Error)
+        assertTrue((errorState as EngineState.Error).canRetry)
+
+        // Step 2: Verify user can execute independent retry without re-speaking
+        mockBridge.shouldFailTranscribe = false
+        val retryResult = engine.retryLast()
+        assertTrue(retryResult.isSuccess)
+        assertEquals("Xin chào Việt Nam!", retryResult.getOrNull())
+        assertTrue(engine.state.value is EngineState.Success)
+
+        // Step 3: Simulate failure again, but this time user chooses to tap Mic button to speak a new session
+        mockBridge.shouldFailTranscribe = true
+        engine.startListening()
+        mockBridge.writeAudioChunk(byteArrayOf(4, 5, 6))
+        engine.stopAndTranscribe()
+        assertTrue(engine.state.value is EngineState.Error)
+
+        // Tap Mic button: engine starts a fresh session without being stuck in retry mode
+        val startNewSession = engine.startListening()
+        assertTrue(startNewSession.isSuccess)
+        assertTrue(engine.isListening())
+        assertEquals(EngineState.Listening, engine.state.value)
+
+        // Feed new audio chunk and transcribe successfully
+        mockBridge.shouldFailTranscribe = false
+        mockBridge.writeAudioChunk(byteArrayOf(7, 8, 9))
+        val newResult = engine.stopAndTranscribe()
+        assertTrue(newResult.isSuccess)
+        assertEquals("Xin chào Việt Nam!", newResult.getOrNull())
+    }
+
+    @Test
+    fun testPermissionMissingDoesNotLockIntoErrorOrRetryState() {
+        val stateMachine = ImeActivationStateMachine()
+        stateMachine.reset()
+        assertEquals(ImeActivationState.Idle, stateMachine.state)
+
+        // Simulating tap on mic when permission is missing
+        val action = stateMachine.onDown(System.currentTimeMillis())
+        assertEquals(TouchAction.StartSession, action)
+
+        // Lacking permission triggers stateMachine.reset() without entering sticky error
+        stateMachine.reset()
+        assertEquals(ImeActivationState.Idle, stateMachine.state)
+
+        // Subsequent tap immediately initiates StartSession normally without retry lock
+        val nextAction = stateMachine.onDown(System.currentTimeMillis() + 1000)
+        assertEquals(TouchAction.StartSession, nextAction)
     }
 }

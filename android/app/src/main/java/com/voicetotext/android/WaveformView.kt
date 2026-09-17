@@ -58,9 +58,6 @@ class WaveformView @JvmOverloads constructor(
         invalidate()
     }
 
-    @Deprecated("Use setDictating instead", ReplaceWith("setDictating(recording)"))
-    fun setRecording(recording: Boolean) = setDictating(recording)
-
     /**
      * Updates amplitude scale (0.0 to 1.0) when audio samples arrive.
      */

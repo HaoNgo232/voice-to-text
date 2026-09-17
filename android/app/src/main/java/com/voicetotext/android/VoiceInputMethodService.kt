@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.IBinder
@@ -21,7 +20,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,9 +43,9 @@ import java.io.File
  * 7. Live Waveform View and Session Timer (00:00).
  * 8. Live Audio capture via AudioRecord (16kHz mono PCM) streamed to Rust DictationEngine with real-time RMS amplitude.
  * 9. Auto-switch back to primary keyboard upon successful text injection (configurable via KEY_AUTO_SWITCH_BACK).
- * 10. Zero re-speaking retry resilience on transcription / network error via engine.retryLast().
+ * 10. Zero re-speaking retry resilience on transcription / network error via independent inline retry prompt.
  */
-class VoiceInputMethodService : InputMethodService() {
+open class VoiceInputMethodService : InputMethodService() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     
     // Injected or defaulted components to support hermetic unit testing
@@ -60,6 +58,7 @@ class VoiceInputMethodService : InputMethodService() {
     private var timerTextView: TextView? = null
     private var waveformView: WaveformView? = null
     private var micButton: Button? = null
+    private var inlineRetryButton: Button? = null
     private var switchButton: Button? = null
     private var openSettingsButton: Button? = null
 
@@ -72,52 +71,14 @@ class VoiceInputMethodService : InputMethodService() {
 
     companion object {
         private const val TAG = "VoiceIME"
-        const val PREFS_NAME = "voice_to_text_prefs"
-        const val KEY_GROQ_API_KEY = "groq_api_key"
-        const val KEY_AUTO_SWITCH_BACK = "auto_switch_back"
-
-        // Minimalist-ui warm monochrome palette
-        private const val COLOR_BACKGROUND = 0xFFF7F6F3.toInt()
-        private const val COLOR_SURFACE = 0xFFFFFFFF.toInt()
-        private const val COLOR_BORDER = 0xFFEAEAEA.toInt()
-        private const val COLOR_TEXT_PRIMARY = 0xFF111111.toInt()
-        private const val COLOR_TEXT_MUTED = 0xFF787774.toInt()
-
-        // Mic Button states adhering to minimalist-ui
-        private const val COLOR_MIC_IDLE_BG = 0xFF111111.toInt()
-        private const val COLOR_MIC_IDLE_TEXT = 0xFFFFFFFF.toInt()
-        private const val COLOR_MIC_ACTIVE_BG = 0xFFFDEBEC.toInt()
-        private const val COLOR_MIC_ACTIVE_TEXT = 0xFF9F2F2D.toInt()
+        const val PREFS_NAME = ImeSettings.PREFS_NAME
+        const val KEY_GROQ_API_KEY = ImeSettings.KEY_GROQ_API_KEY
+        const val KEY_AUTO_SWITCH_BACK = ImeSettings.KEY_AUTO_SWITCH_BACK
     }
 
-    private fun createRoundedDrawable(
-        bgColor: Int,
-        cornerRadiusDp: Float = 8f,
-        strokeColor: Int? = null,
-        strokeWidthDp: Int = 1
-    ): GradientDrawable {
-        val density = resources.displayMetrics.density
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusDp * density
-            setColor(bgColor)
-            if (strokeColor != null) {
-                setStroke((strokeWidthDp * density).toInt(), strokeColor)
-            }
-        }
-    }
+    private fun getApiKey(): String = ImeSettings.getApiKey(this)
 
-    private fun getApiKey(): String {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_GROQ_API_KEY, null)?.takeIf { it.isNotBlank() }
-            ?: System.getenv("GROQ_API_KEY")?.takeIf { it.isNotBlank() }
-            ?: "mock"
-    }
-
-    fun isAutoSwitchBackEnabled(): Boolean {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_AUTO_SWITCH_BACK, true)
-    }
+    open fun isAutoSwitchBackEnabled(): Boolean = ImeSettings.isAutoSwitchBackEnabled(this)
 
     override fun onCreate() {
         super.onCreate()
@@ -142,19 +103,25 @@ class VoiceInputMethodService : InputMethodService() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp16, dp8, dp16, dp16)
-            setBackgroundColor(COLOR_BACKGROUND)
+            setBackgroundColor(ImeUiHelper.COLOR_BACKGROUND)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
 
-        // Minimalist Surface Card (White #FFFFFF with #EAEAEA 1px border)
+        // Minimalist Surface Card (White #FFFFFF with #EAEAEA 1px border, corner radius 12dp max per minimalist-ui)
         val surfaceCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp16, dp12, dp16, dp16)
-            background = createRoundedDrawable(COLOR_SURFACE, cornerRadiusDp = 16f, strokeColor = COLOR_BORDER, strokeWidthDp = 1)
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_SURFACE,
+                cornerRadiusDp = 12f,
+                strokeColor = ImeUiHelper.COLOR_BORDER,
+                strokeWidthDp = 1
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -175,11 +142,17 @@ class VoiceInputMethodService : InputMethodService() {
         switchButton = Button(this).apply {
             text = "Bàn phím chính"
             textSize = 13f
-            setTextColor(COLOR_TEXT_PRIMARY)
-            background = createRoundedDrawable(COLOR_SURFACE, cornerRadiusDp = 8f, strokeColor = COLOR_BORDER, strokeWidthDp = 1)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_SURFACE,
+                cornerRadiusDp = 8f,
+                strokeColor = ImeUiHelper.COLOR_BORDER,
+                strokeWidthDp = 1
+            )
             setPadding(dp12, dp8, dp12, dp8)
             setOnClickListener {
-                switchToPreviousKeyboard()
+                switchToPreviousKeyboard(fallbackToPicker = true)
             }
         }
         topRow.addView(switchButton)
@@ -195,7 +168,7 @@ class VoiceInputMethodService : InputMethodService() {
             text = "00:00"
             textSize = 13f
             typeface = Typeface.MONOSPACE
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.INVISIBLE
         }
@@ -206,7 +179,7 @@ class VoiceInputMethodService : InputMethodService() {
         // Status text display
         statusTextView = TextView(this).apply {
             text = "Sẵn sàng"
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(0, dp8, 0, dp8)
@@ -217,8 +190,14 @@ class VoiceInputMethodService : InputMethodService() {
         openSettingsButton = Button(this).apply {
             text = "Mở ứng dụng để cấp quyền Micro"
             textSize = 13f
-            setTextColor(COLOR_MIC_ACTIVE_TEXT)
-            background = createRoundedDrawable(COLOR_MIC_ACTIVE_BG, cornerRadiusDp = 8f, strokeColor = COLOR_MIC_ACTIVE_TEXT, strokeWidthDp = 1)
+            setTextColor(ImeUiHelper.COLOR_MIC_ACTIVE_TEXT)
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_MIC_ACTIVE_BG,
+                cornerRadiusDp = 8f,
+                strokeColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
+                strokeWidthDp = 1
+            )
             setPadding(dp12, dp8, dp12, dp8)
             visibility = View.GONE
             setOnClickListener {
@@ -249,6 +228,32 @@ class VoiceInputMethodService : InputMethodService() {
         updateMicButtonStyle(isSessionActive = false)
         surfaceCard.addView(micButton)
 
+        // Independent inline retry button displayed on transcription error
+        inlineRetryButton = Button(this).apply {
+            text = "Thử lại"
+            textSize = 14f
+            setTextColor(ImeUiHelper.COLOR_MIC_ACTIVE_TEXT)
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_MIC_ACTIVE_BG,
+                cornerRadiusDp = 8f,
+                strokeColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
+                strokeWidthDp = 1
+            )
+            setPadding(dp16, dp8, dp16, dp8)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp8
+            }
+            setOnClickListener {
+                retryLastTranscription()
+            }
+        }
+        surfaceCard.addView(inlineRetryButton)
+
         layout.addView(surfaceCard)
 
         rootView = layout
@@ -262,6 +267,7 @@ class VoiceInputMethodService : InputMethodService() {
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.INVISIBLE
         openSettingsButton?.visibility = View.GONE
+        inlineRetryButton?.visibility = View.GONE
         waveformView?.setDictating(false)
         isErrorState = false
         isProcessing = false
@@ -281,17 +287,13 @@ class VoiceInputMethodService : InputMethodService() {
 
     /**
      * Handles touch interactions on the mic button:
-     * - Tap to retry if in error state.
      * - Tap-to-toggle vs Press-and-Hold (350ms threshold) via [ImeActivationStateMachine].
+     * - Never blocks or hijacks the mic button into retry mode.
      */
     private fun handleMicTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (isProcessing) {
-                    return true
-                }
-                if (isErrorState) {
-                    retryLastTranscription()
                     return true
                 }
                 val now = System.currentTimeMillis()
@@ -302,14 +304,14 @@ class VoiceInputMethodService : InputMethodService() {
             MotionEvent.ACTION_UP -> {
                 val now = System.currentTimeMillis()
                 val action = activationStateMachine.onUp(now)
-                if (!isProcessing && !isErrorState) {
+                if (!isProcessing) {
                     executeActivationAction(action)
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 val action = activationStateMachine.onCancel()
-                if (!isProcessing && !isErrorState) {
+                if (!isProcessing) {
                     executeActivationAction(action)
                 }
                 return true
@@ -346,13 +348,17 @@ class VoiceInputMethodService : InputMethodService() {
         if (!hasRecordAudioPermission()) {
             statusTextView?.text = "Chưa cấp quyền Micro. Vui lòng mở ứng dụng để cấp quyền."
             openSettingsButton?.visibility = View.VISIBLE
-            isErrorState = true
-            updateMicButtonStyle(isSessionActive = false, isError = true)
+            inlineRetryButton?.visibility = View.GONE
             activationStateMachine.reset()
+            updateMicButtonStyle(isSessionActive = false)
+            openMainActivityForPermission()
             return
         }
 
         openSettingsButton?.visibility = View.GONE
+        inlineRetryButton?.visibility = View.GONE
+        isErrorState = false
+
         scope.launch {
             val started = engine.startListening()
             if (started.isSuccess) {
@@ -372,7 +378,7 @@ class VoiceInputMethodService : InputMethodService() {
                             isErrorState = true
                             stopTimer()
                             waveformView?.setDictating(false)
-                            updateMicButtonStyle(isSessionActive = false, isError = true)
+                            updateMicButtonStyle(isSessionActive = false)
                             activationStateMachine.reset()
                         }
                     }
@@ -382,7 +388,7 @@ class VoiceInputMethodService : InputMethodService() {
                     engine.destroy() // reset state
                     statusTextView?.text = "Lỗi: Không thể khởi động thiết bị thu âm"
                     isErrorState = true
-                    updateMicButtonStyle(isSessionActive = false, isError = true)
+                    updateMicButtonStyle(isSessionActive = false)
                     activationStateMachine.reset()
                     return@launch
                 }
@@ -396,7 +402,7 @@ class VoiceInputMethodService : InputMethodService() {
                 val errorMsg = started.exceptionOrNull()?.message ?: "Không thể bật ghi âm"
                 statusTextView?.text = "Lỗi: $errorMsg"
                 isErrorState = true
-                updateMicButtonStyle(isSessionActive = false, isError = true)
+                updateMicButtonStyle(isSessionActive = false)
                 activationStateMachine.reset()
             }
         }
@@ -440,7 +446,8 @@ class VoiceInputMethodService : InputMethodService() {
     ) {
         isProcessing = true
         statusTextView?.text = processingStatus
-        micButton?.text = "Đang xử lý..."
+        inlineRetryButton?.visibility = View.GONE
+        updateMicButtonStyle(isSessionActive = false)
         scope.launch {
             val result = action()
             isProcessing = false
@@ -448,6 +455,7 @@ class VoiceInputMethodService : InputMethodService() {
                 commitTextToInput(transcript)
                 statusTextView?.text = "Đã chèn văn bản"
                 isErrorState = false
+                inlineRetryButton?.visibility = View.GONE
                 if (resetOnSuccess) {
                     activationStateMachine.reset()
                 }
@@ -455,13 +463,14 @@ class VoiceInputMethodService : InputMethodService() {
 
                 // Auto-switch back to previous keyboard if enabled in settings
                 if (isAutoSwitchBackEnabled()) {
-                    switchToPreviousKeyboard()
+                    switchToPreviousKeyboard(fallbackToPicker = false)
                 }
             }.onFailure { err ->
                 val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
                 statusTextView?.text = "Lỗi: $errorMsg"
                 isErrorState = true
-                updateMicButtonStyle(isSessionActive = false, isError = true)
+                inlineRetryButton?.visibility = View.VISIBLE
+                updateMicButtonStyle(isSessionActive = false)
             }
         }
     }
@@ -485,31 +494,46 @@ class VoiceInputMethodService : InputMethodService() {
         timerJob = null
     }
 
-    private fun updateMicButtonStyle(isSessionActive: Boolean, isError: Boolean = false) {
-        val bgColor = when {
-            isSessionActive || isError -> COLOR_MIC_ACTIVE_BG
-            else -> COLOR_MIC_IDLE_BG
-        }
-        val textColor = when {
-            isSessionActive || isError -> COLOR_MIC_ACTIVE_TEXT
-            else -> COLOR_MIC_IDLE_TEXT
-        }
-        val strokeColor = if (isSessionActive || isError) COLOR_MIC_ACTIVE_TEXT else null
-        val label = when {
-            isSessionActive -> "Dừng lại"
-            isError -> "Thử lại"
-            else -> "Bắt đầu nói"
-        }
+    private data class ButtonStyle(
+        val bgColor: Int,
+        val textColor: Int,
+        val strokeColor: Int? = null,
+        val text: String
+    )
 
+    private fun getMicButtonStyle(isSessionActive: Boolean, isProcessing: Boolean): ButtonStyle {
+        return when {
+            isProcessing -> ButtonStyle(
+                bgColor = ImeUiHelper.COLOR_MIC_IDLE_BG,
+                textColor = ImeUiHelper.COLOR_MIC_IDLE_TEXT,
+                text = "Đang xử lý..."
+            )
+            isSessionActive -> ButtonStyle(
+                bgColor = ImeUiHelper.COLOR_MIC_ACTIVE_BG,
+                textColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
+                strokeColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
+                text = "Dừng lại"
+            )
+            else -> ButtonStyle(
+                bgColor = ImeUiHelper.COLOR_MIC_IDLE_BG,
+                textColor = ImeUiHelper.COLOR_MIC_IDLE_TEXT,
+                text = "Bắt đầu nói"
+            )
+        }
+    }
+
+    private fun updateMicButtonStyle(isSessionActive: Boolean) {
+        val style = getMicButtonStyle(isSessionActive, isProcessing)
         micButton?.apply {
-            background = createRoundedDrawable(
-                bgColor = bgColor,
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = style.bgColor,
                 cornerRadiusDp = 8f,
-                strokeColor = strokeColor,
+                strokeColor = style.strokeColor,
                 strokeWidthDp = 1
             )
-            setTextColor(textColor)
-            text = label
+            setTextColor(style.textColor)
+            text = style.text
         }
     }
 
@@ -517,14 +541,16 @@ class VoiceInputMethodService : InputMethodService() {
      * Commits transcribed text directly into the active target input field via InputConnection,
      * and updates the cursor position per ADR-0003 §3.
      */
-    fun commitTextToInput(text: String) {
-        val ic: InputConnection? = currentInputConnection
-        if (ic != null) {
+    fun commitTextToInput(text: String, inputConnection: InputConnection? = currentInputConnection): Boolean {
+        val ic: InputConnection? = inputConnection
+        return if (ic != null) {
             ic.commitText(text, 1)
             ic.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
             Log.i(TAG, "Committed text into InputConnection: $text")
+            true
         } else {
             Log.w(TAG, "No active InputConnection available to commit text")
+            false
         }
     }
 
@@ -543,18 +569,19 @@ class VoiceInputMethodService : InputMethodService() {
      * Obtains the window token cleanly, simplifying the window token hierarchy.
      */
     private fun getImeWindowToken(): IBinder? {
-        return rootView?.windowToken ?: window?.window?.attributes?.token
+        return rootView?.windowToken
     }
 
     /**
      * Instantly switches back to the user's primary keyboard (e.g. Gboard, Laban Key)
-     * adhering to ADR-0003 §4 with graceful fallback to showInputMethodPicker.
+     * adhering to ADR-0003 §4. When called automatically after injection, [fallbackToPicker]
+     * is set to false to prevent disruptive popups.
      */
     @Suppress("DEPRECATION")
-    fun switchToPreviousKeyboard() {
+    open fun switchToPreviousKeyboard(fallbackToPicker: Boolean = true): Boolean {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val switched = try {
+        val switched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
                 if (shouldOfferSwitchingToNextInputMethod()) {
                     switchToPreviousInputMethod()
                 } else {
@@ -564,12 +591,9 @@ class VoiceInputMethodService : InputMethodService() {
                 Log.w(TAG, "Failed to switch to previous input method via API 28+ API", e)
                 false
             }
-            if (!switched) {
-                imm?.showInputMethodPicker()
-            }
         } else {
             val token = getImeWindowToken()
-            val switched = try {
+            try {
                 if (token != null && imm != null) {
                     imm.switchToLastInputMethod(token)
                 } else {
@@ -579,10 +603,11 @@ class VoiceInputMethodService : InputMethodService() {
                 Log.w(TAG, "Failed to switch to last input method via pre-P API", e)
                 false
             }
-            if (!switched) {
-                imm?.showInputMethodPicker()
-            }
         }
+        if (!switched && fallbackToPicker) {
+            imm?.showInputMethodPicker()
+        }
+        return switched
     }
 
     override fun onDestroy() {

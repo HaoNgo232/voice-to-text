@@ -75,7 +75,7 @@ class LiveAudioRecorder(
             listener.onError(err)
             return false
         } catch (e: Exception) {
-            val err = "Không thể khởi tạo AudioRecord: ${e.message}"
+            val err = "Không thể khởi tạo thiết bị thu âm"
             Log.e(TAG, err, e)
             listener.onError(err)
             return false
@@ -93,7 +93,7 @@ class LiveAudioRecorder(
             record.startRecording()
         } catch (e: Exception) {
             record.release()
-            val err = "Lỗi khi bắt đầu ghi âm: ${e.message}"
+            val err = "Không thể khởi tạo thiết bị thu âm"
             Log.e(TAG, err, e)
             listener.onError(err)
             return false
@@ -123,7 +123,7 @@ class LiveAudioRecorder(
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Lỗi trong luồng thu âm", e)
-                listener.onError("Lỗi thu âm: ${e.message}")
+                listener.onError("Lỗi trong quá trình thu âm")
             } finally {
                 cleanupInternal()
             }
@@ -151,12 +151,12 @@ class LiveAudioRecorder(
                     record.stop()
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Lỗi khi dừng AudioRecord", e)
+                Log.w(TAG, "Lỗi khi dừng thiết bị thu âm", e)
             } finally {
                 try {
                     record.release()
                 } catch (e: Exception) {
-                    Log.w(TAG, "Lỗi khi giải phóng AudioRecord", e)
+                    Log.w(TAG, "Lỗi khi dừng thiết bị thu âm", e)
                 }
             }
         }

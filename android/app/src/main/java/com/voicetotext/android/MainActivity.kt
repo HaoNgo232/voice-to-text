@@ -42,35 +42,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var autoSwitchBackSwitch: androidx.appcompat.widget.SwitchCompat
 
     companion object {
-        const val PREFS_NAME = "voice_to_text_prefs"
-        const val KEY_GROQ_API_KEY = "groq_api_key"
-        const val KEY_AUTO_SWITCH_BACK = "auto_switch_back"
+        const val PREFS_NAME = ImeSettings.PREFS_NAME
+        const val KEY_GROQ_API_KEY = ImeSettings.KEY_GROQ_API_KEY
+        const val KEY_AUTO_SWITCH_BACK = ImeSettings.KEY_AUTO_SWITCH_BACK
         private const val REQUEST_RECORD_AUDIO = 101
-
-        private const val COLOR_BACKGROUND = 0xFFF7F6F3.toInt()
-        private const val COLOR_SURFACE = 0xFFFFFFFF.toInt()
-        private const val COLOR_BORDER = 0xFFEAEAEA.toInt()
-        private const val COLOR_TEXT_PRIMARY = 0xFF111111.toInt()
-        private const val COLOR_TEXT_MUTED = 0xFF787774.toInt()
-        private const val COLOR_BUTTON_BG = 0xFF111111.toInt()
-        private const val COLOR_BUTTON_TEXT = 0xFFFFFFFF.toInt()
-    }
-
-    private fun createRoundedDrawable(
-        bgColor: Int,
-        cornerRadiusDp: Float = 8f,
-        strokeColor: Int? = null,
-        strokeWidthDp: Int = 1
-    ): GradientDrawable {
-        val density = resources.displayMetrics.density
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusDp * density
-            setColor(bgColor)
-            if (strokeColor != null) {
-                setStroke((strokeWidthDp * density).toInt(), strokeColor)
-            }
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,7 +57,7 @@ class MainActivity : AppCompatActivity() {
         val dp24 = (24 * density).toInt()
 
         val scrollView = ScrollView(this).apply {
-            setBackgroundColor(COLOR_BACKGROUND)
+            setBackgroundColor(ImeUiHelper.COLOR_BACKGROUND)
         }
 
         val layout = LinearLayout(this).apply {
@@ -93,7 +68,7 @@ class MainActivity : AppCompatActivity() {
         val title = TextView(this).apply {
             text = "Voice To Text - Bàn phím giọng nói"
             textSize = 20f
-            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setPadding(0, 0, 0, (8 * density).toInt())
         }
         layout.addView(title)
@@ -101,22 +76,22 @@ class MainActivity : AppCompatActivity() {
         val subtitle = TextView(this).apply {
             text = "Thiết lập bàn phím nhận diện giọng nói tiếng Việt mượt mà."
             textSize = 14f
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(0, 0, 0, dp24)
         }
         layout.addView(subtitle)
 
-        // Step 1: Microphone Permission Card
+        // Step 1: Microphone Permission Card (12dp corner radius per minimalist-ui)
         val step1Card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 12f, ImeUiHelper.COLOR_BORDER, 1)
             setPadding(dp16, dp16, dp16, dp16)
         }
 
         val step1Title = TextView(this).apply {
             text = "Bước 1: Quyền ghi âm Micro"
             textSize = 16f
-            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setPadding(0, 0, 0, (8 * density).toInt())
         }
         step1Card.addView(step1Title)
@@ -124,15 +99,15 @@ class MainActivity : AppCompatActivity() {
         statusLabel = TextView(this).apply {
             text = "Kiểm tra quyền micro..."
             textSize = 13f
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(0, 0, 0, dp12)
         }
         step1Card.addView(statusLabel)
 
         permissionBtn = Button(this).apply {
             text = "Cấp quyền Micro (RECORD_AUDIO)"
-            background = createRoundedDrawable(COLOR_BUTTON_BG, 8f)
-            setTextColor(COLOR_BUTTON_TEXT)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_BUTTON_BG, 8f)
+            setTextColor(ImeUiHelper.COLOR_BUTTON_TEXT)
             setOnClickListener {
                 ActivityCompat.requestPermissions(
                     this@MainActivity,
@@ -149,17 +124,17 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(spacer1)
 
-        // Step 2: System IME Activation Card
+        // Step 2: System IME Activation Card (12dp corner radius per minimalist-ui)
         val step2Card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 12f, ImeUiHelper.COLOR_BORDER, 1)
             setPadding(dp16, dp16, dp16, dp16)
         }
 
         val step2Title = TextView(this).apply {
             text = "Bước 2: Kích hoạt Bàn phím hệ thống"
             textSize = 16f
-            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setPadding(0, 0, 0, (8 * density).toInt())
         }
         step2Card.addView(step2Title)
@@ -167,15 +142,15 @@ class MainActivity : AppCompatActivity() {
         imeStatusLabel = TextView(this).apply {
             text = "Kiểm tra trạng thái bàn phím..."
             textSize = 13f
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(0, 0, 0, dp12)
         }
         step2Card.addView(imeStatusLabel)
 
         enableImeBtn = Button(this).apply {
             text = "Mở Cài đặt Bàn phím hệ thống"
-            background = createRoundedDrawable(COLOR_BUTTON_BG, 8f)
-            setTextColor(COLOR_BUTTON_TEXT)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_BUTTON_BG, 8f)
+            setTextColor(ImeUiHelper.COLOR_BUTTON_TEXT)
             setOnClickListener {
                 val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
                 startActivity(intent)
@@ -190,8 +165,8 @@ class MainActivity : AppCompatActivity() {
 
         switchImeBtn = Button(this).apply {
             text = "Chọn Bàn phím / Thử nhanh"
-            background = createRoundedDrawable(COLOR_SURFACE, 8f, COLOR_BORDER, 1)
-            setTextColor(COLOR_TEXT_PRIMARY)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 8f, ImeUiHelper.COLOR_BORDER, 1)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setOnClickListener {
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.showInputMethodPicker()
@@ -206,9 +181,9 @@ class MainActivity : AppCompatActivity() {
 
         testInputEdit = EditText(this).apply {
             hint = "Chạm vào đây để thử gõ bàn phím..."
-            background = createRoundedDrawable(COLOR_BACKGROUND, 8f, COLOR_BORDER, 1)
-            setTextColor(COLOR_TEXT_PRIMARY)
-            setHintTextColor(COLOR_TEXT_MUTED)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_BACKGROUND, 8f, ImeUiHelper.COLOR_BORDER, 1)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            setHintTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(dp16, dp12, dp16, dp12)
             textSize = 14f
         }
@@ -221,17 +196,17 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(spacer2)
 
-        // Step 3: Groq API Key Configuration Card
+        // Step 3: Groq API Key Configuration Card (12dp corner radius per minimalist-ui)
         val step3Card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 12f, ImeUiHelper.COLOR_BORDER, 1)
             setPadding(dp16, dp16, dp16, dp16)
         }
 
         val apiTitle = TextView(this).apply {
             text = "Bước 3: Cấu hình Groq API Key"
             textSize = 16f
-            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setPadding(0, 0, 0, (8 * density).toInt())
         }
         step3Card.addView(apiTitle)
@@ -239,21 +214,20 @@ class MainActivity : AppCompatActivity() {
         apiKeyStatusLabel = TextView(this).apply {
             text = "Chưa cấu hình API Key (sử dụng chế độ mô phỏng)"
             textSize = 13f
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(0, 0, 0, dp12)
         }
         step3Card.addView(apiKeyStatusLabel)
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val savedKey = prefs.getString(KEY_GROQ_API_KEY, "") ?: ""
+        val savedKey = ImeSettings.getApiKey(this).takeIf { it != "mock" } ?: ""
 
         apiKeyInput = EditText(this).apply {
             hint = "gsk_..."
             setText(savedKey)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            background = createRoundedDrawable(COLOR_BACKGROUND, 8f, COLOR_BORDER, 1)
-            setTextColor(COLOR_TEXT_PRIMARY)
-            setHintTextColor(COLOR_TEXT_MUTED)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_BACKGROUND, 8f, ImeUiHelper.COLOR_BORDER, 1)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            setHintTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(dp16, dp12, dp16, dp12)
         }
         step3Card.addView(apiKeyInput)
@@ -265,11 +239,11 @@ class MainActivity : AppCompatActivity() {
 
         saveKeyBtn = Button(this).apply {
             text = "Lưu Khóa API Groq"
-            background = createRoundedDrawable(COLOR_BUTTON_BG, 8f)
-            setTextColor(COLOR_BUTTON_TEXT)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_BUTTON_BG, 8f)
+            setTextColor(ImeUiHelper.COLOR_BUTTON_TEXT)
             setOnClickListener {
                 val key = apiKeyInput.text.toString().trim()
-                prefs.edit().putString(KEY_GROQ_API_KEY, key).apply()
+                ImeSettings.setApiKey(this@MainActivity, key)
                 Toast.makeText(this@MainActivity, "Đã lưu Groq API Key", Toast.LENGTH_SHORT).show()
                 updateApiKeyStatus()
             }
@@ -283,17 +257,17 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(spacer4)
 
-        // Step 4: Keyboard Behavior Settings Card
+        // Step 4: Keyboard Behavior Settings Card (12dp corner radius per minimalist-ui)
         val step4Card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = createRoundedDrawable(COLOR_SURFACE, 16f, COLOR_BORDER, 1)
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 12f, ImeUiHelper.COLOR_BORDER, 1)
             setPadding(dp16, dp16, dp16, dp16)
         }
 
         val behaviorTitle = TextView(this).apply {
             text = "Bước 4: Cài đặt hành vi bàn phím"
             textSize = 16f
-            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setPadding(0, 0, 0, (8 * density).toInt())
         }
         step4Card.addView(behaviorTitle)
@@ -301,7 +275,7 @@ class MainActivity : AppCompatActivity() {
         val behaviorDesc = TextView(this).apply {
             text = "Tùy chỉnh hành động sau khi chèn văn bản hoàn tất."
             textSize = 13f
-            setTextColor(COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
             setPadding(0, 0, 0, dp12)
         }
         step4Card.addView(behaviorDesc)
@@ -318,16 +292,16 @@ class MainActivity : AppCompatActivity() {
         val autoSwitchLabel = TextView(this).apply {
             text = "Tự động chuyển về bàn phím chính"
             textSize = 14f
-            setTextColor(COLOR_TEXT_PRIMARY)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         autoSwitchRow.addView(autoSwitchLabel)
 
-        val isAutoSwitch = prefs.getBoolean(KEY_AUTO_SWITCH_BACK, true)
+        val isAutoSwitch = ImeSettings.isAutoSwitchBackEnabled(this)
         autoSwitchBackSwitch = androidx.appcompat.widget.SwitchCompat(this).apply {
             isChecked = isAutoSwitch
             setOnCheckedChangeListener { _, isChecked ->
-                prefs.edit().putBoolean(KEY_AUTO_SWITCH_BACK, isChecked).apply()
+                ImeSettings.setAutoSwitchBackEnabled(this@MainActivity, isChecked)
                 val msg = if (isChecked) {
                     "Đã bật tự động chuyển về bàn phím chính"
                 } else {
@@ -386,9 +360,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateApiKeyStatus() {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val key = prefs.getString(KEY_GROQ_API_KEY, "") ?: ""
-        if (key.isNotBlank()) {
+        val key = ImeSettings.getApiKey(this)
+        if (key.isNotBlank() && key != "mock") {
             val masked = if (key.length > 8) {
                 "${key.take(4)}...${key.takeLast(4)}"
             } else {

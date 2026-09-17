@@ -71,7 +71,7 @@ class VoiceToTextEngine(
             }
             val ok = bridge.initEngine(apiKey, cacheDir.absolutePath)
             if (!ok) {
-                error("Native initEngine returned false")
+                error("Không thể khởi tạo native engine")
             }
             isInitialized = true
             _state.value = EngineState.Idle
