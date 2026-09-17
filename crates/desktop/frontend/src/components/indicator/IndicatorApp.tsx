@@ -115,6 +115,46 @@ export const IndicatorApp: React.FC = () => {
     };
   }, [handleStateChange, clearAllTimers]);
 
+  const handleCancel = useCallback(async () => {
+    clearAllTimers();
+    setState('Idle');
+    setShowToast(false);
+    try {
+      await safeInvoke('cancel_dictation');
+    } catch {
+      await safeInvoke('hide_indicator_window');
+    }
+  }, [clearAllTimers]);
+
+  const handleStop = useCallback(async () => {
+    clearAllTimers();
+    setState('Transcribing');
+    try {
+      await safeInvoke('stop_dictation');
+    } catch (err) {
+      handleStateChange({
+        state: 'Error',
+        payload: {
+          error_message: String(err),
+          buffer_duration_sec: secondsElapsed,
+        },
+      });
+    }
+  }, [clearAllTimers, handleStateChange, secondsElapsed]);
+
+  // Listen to Escape key on window
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        void handleCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [handleCancel]);
+
   const handleRetry = async () => {
     setShowToast(false);
     setState('Transcribing');
@@ -132,8 +172,7 @@ export const IndicatorApp: React.FC = () => {
   };
 
   const handleCloseToast = async () => {
-    setShowToast(false);
-    await safeInvoke('hide_indicator_window');
+    await handleCancel();
   };
 
   return (
@@ -152,6 +191,8 @@ export const IndicatorApp: React.FC = () => {
           secondsElapsed={secondsElapsed}
           latencyMs={latencyMs}
           hotkey={hotkey}
+          onStop={handleStop}
+          onCancel={handleCancel}
         />
       </div>
     </div>

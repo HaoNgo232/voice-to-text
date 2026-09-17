@@ -88,3 +88,21 @@ export const KeyIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({
     <path d="M12.5 13.5l2-1" />
   </svg>
 );
+
+// Clean SVG primitive for Stop Action
+export const StopIcon: React.FC<React.SVGProps<SVGSVGElement>> = ({
+  width = 14,
+  height = 14,
+  ...props
+}) => (
+  <svg
+    width={width}
+    height={height}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    xmlns="http://www.w3.org/2000/svg"
+    {...props}
+  >
+    <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+  </svg>
+);

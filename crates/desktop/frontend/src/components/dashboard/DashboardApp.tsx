@@ -74,25 +74,20 @@ export const DashboardApp: React.FC = () => {
   }, [loadAllData]);
 
   return (
-    <div className="desktop-app-container w-full min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="desktop-app-container w-full h-screen overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <Header statusText={apiKey ? 'Clipboard Paste Injection' : 'Chưa nhập API Key'} isOnline={!!apiKey} />
 
-      <main className="desktop-workspace w-full flex-1 px-6 py-6 lg:px-8 grid grid-cols-1 lg:grid-cols-[400px_1fr] xl:grid-cols-[420px_1fr] gap-6">
+      <main className="desktop-workspace w-full max-w-[1440px] mx-auto flex-1 min-h-0 p-4 sm:p-6 lg:p-7 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-5 sm:gap-6 overflow-y-auto lg:overflow-hidden items-start">
         {/* Left Column: Settings Panel */}
-        <section className="window-card flex flex-col h-fit" aria-label="Cấu hình Dictation">
-          <div className="window-header flex items-center justify-between px-4 py-3 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)]">
+        <section className="window-card flex flex-col h-auto self-start" aria-label="Cấu hình Dictation">
+          <div className="window-header flex items-center justify-between px-5 py-3.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] min-h-[46px]">
             <div className="window-title flex items-center gap-2 text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
               <GearIcon width={14} height={14} className="text-[var(--text-secondary)]" />
               <span>Cấu hình Dictation</span>
             </div>
-            <div className="window-controls flex items-center gap-1.5">
-              <span className="window-dot close w-2.5 h-2.5 rounded-full border" style={{ background: '#FF5F56', borderColor: '#E0443E' }} />
-              <span className="window-dot min w-2.5 h-2.5 rounded-full border" style={{ background: '#FFBD2E', borderColor: '#DEA123' }} />
-              <span className="window-dot max w-2.5 h-2.5 rounded-full border" style={{ background: '#27C93F', borderColor: '#1AAB29' }} />
-            </div>
           </div>
 
-          <div className="settings-panel p-5 flex flex-col gap-5">
+          <div className="settings-panel flex-1 p-5 flex flex-col gap-5">
             <ApiKeySettingsCard
               initialKey={apiKey}
               onKeySaved={(newKey) => setApiKey(newKey)}

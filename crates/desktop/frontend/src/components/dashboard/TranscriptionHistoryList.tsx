@@ -108,9 +108,26 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
     return `${mins}:${String(secs).padStart(2, '0')}`;
   };
 
+  const formatTimestamp = (item: HistoryItemDto): string => {
+    if (item.timestamp_formatted) return item.timestamp_formatted;
+    if (!item.timestamp) return '';
+    try {
+      const d = new Date(item.timestamp_epoch_ms || item.timestamp);
+      if (!isNaN(d.getTime())) {
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        const hours = String(d.getHours()).padStart(2, '0');
+        const mins = String(d.getMinutes()).padStart(2, '0');
+        return `${hours}:${mins} · ${day}/${month}/${year}`;
+      }
+    } catch {}
+    return item.timestamp.split('.')[0].replace('T', ' ');
+  };
+
   return (
-    <section className="window-card history-panel flex flex-col" id="historySection">
-      <div className="window-header flex items-center justify-between px-5 py-3.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)]">
+    <section className="window-card history-panel flex flex-col h-auto lg:h-full lg:self-stretch min-h-0" id="historySection">
+      <div className="window-header flex items-center justify-between px-5 py-3.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] min-h-[46px]">
         <div className="window-title flex items-center gap-2 text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
           <ClockIcon width={14} height={14} className="text-[var(--text-secondary)]" />
           <span>Lịch sử phiên âm (Transcription History)</span>
@@ -124,7 +141,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
       </div>
 
       {/* Target App Banner & Test Input Field */}
-      <div className="target-app-banner bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] rounded-lg p-3.5 mx-5 mt-4 flex items-center justify-between">
+      <div className="target-app-banner bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] rounded-lg p-3.5 mx-4 sm:mx-5 mt-4 flex items-center justify-between flex-wrap gap-2">
         <div>
           <div className="target-title text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -140,7 +157,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
         <span className="tag tag-blue font-mono text-[10px]">Active Focus</span>
       </div>
 
-      <div className="px-5 mt-2.5 mb-2">
+      <div className="px-4 sm:px-5 mt-2.5 mb-2">
         <textarea
           id="targetSimInput"
           rows={2}
@@ -151,7 +168,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
         />
       </div>
 
-      <div className="history-list flex-1 px-5 pb-5 overflow-y-auto" id="historyList">
+      <div className="history-list flex-1 min-h-0 px-4 sm:px-5 pb-5 overflow-y-auto" id="historyList">
         {items.length === 0 ? (
           <div className="history-empty-state py-12 text-center text-[var(--text-secondary)] text-[13px] flex flex-col items-center gap-2">
             <MagicWandIcon width={24} height={24} className="text-[var(--text-muted)]" />
@@ -170,13 +187,13 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
 
             return (
               <article className="history-item" key={item.id}>
-                <div className="history-top">
-                  <div className="history-time">
+                <div className="history-top flex items-center justify-between flex-wrap gap-2">
+                  <div className="history-time flex items-center gap-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
                     <ClockIcon width={12} height={12} />
-                    <span>{item.timestamp_formatted || item.timestamp}</span>
+                    <span>{formatTimestamp(item)}</span>
                   </div>
 
-                  <div className="history-meta-tags">
+                  <div className="history-meta-tags flex items-center gap-1.5 flex-wrap">
                     <span className="tag tag-green">{item.duration_sec.toFixed(1)}s</span>
                     {sizeKb !== null && (
                       <span className="tag tag-yellow">{sizeKb} KB</span>

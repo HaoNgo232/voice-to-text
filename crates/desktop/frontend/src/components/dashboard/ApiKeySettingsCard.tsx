@@ -135,7 +135,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
             </div>
           </div>
 
-          <div className="flex gap-2 items-center mt-2">
+          <div className="flex gap-2 items-center flex-wrap mt-2">
             <button
               type="button"
               className="btn-secondary"
@@ -192,7 +192,7 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
             </button>
           </div>
 
-          <div className="flex gap-2 items-center">
+          <div className="flex gap-2 items-center flex-wrap">
             <button
               type="button"
               className="btn-primary"

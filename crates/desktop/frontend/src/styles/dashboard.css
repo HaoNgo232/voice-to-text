@@ -73,6 +73,9 @@
 .desktop-workspace {
   flex: 1;
   width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  box-sizing: border-box;
 }
 
 /* Window Card */
@@ -103,35 +106,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.window-controls {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.window-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #e5e5e3;
-  border: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-.window-dot.close {
-  background: #FF5F56;
-  border-color: #E0443E;
-}
-
-.window-dot.min {
-  background: #FFBD2E;
-  border-color: #DEA123;
-}
-
-.window-dot.max {
-  background: #27C93F;
-  border-color: #1AAB29;
 }
 
 /* Settings Column & Form Elements */
@@ -544,12 +518,13 @@
 }
 
 .history-list {
-  padding: 20px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
-  max-height: calc(100vh - 180px);
+  flex: 1;
+  min-height: 0;
 }
 
 .history-empty-state {
@@ -583,6 +558,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .history-time {
@@ -598,6 +575,7 @@
   display: flex;
   gap: 6px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .history-text {
@@ -612,6 +590,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border-light);
 }
@@ -711,4 +691,28 @@
   color: var(--pastel-red-text);
   background: var(--pastel-red-bg);
   border-color: var(--pastel-red-border);
+}
+
+/* Responsive Media Queries */
+@media (max-width: 1023px) {
+  .desktop-app-container {
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .desktop-workspace {
+    grid-template-columns: 1fr !important;
+    overflow-y: visible !important;
+  }
+
+  .window-card {
+    height: auto !important;
+  }
+
+  .settings-panel,
+  .history-list {
+    max-height: none !important;
+    overflow-y: visible !important;
+  }
 }

@@ -10,9 +10,10 @@ pub use activation::{
     DEFAULT_TAP_THRESHOLD,
 };
 pub use commands::{
-    delete_history_item, get_activation_mode, get_api_key, get_audio_data, get_cache_stats,
-    get_hotkey, get_transcription_history, hide_indicator_window, hide_main_window, purge_cache,
-    retry_last_dictation, save_api_key, set_activation_mode, set_hotkey, test_groq_connection,
+    cancel_dictation, delete_history_item, get_activation_mode, get_api_key, get_audio_data,
+    get_cache_stats, get_hotkey, get_transcription_history, hide_indicator_window, hide_main_window,
+    purge_cache, retry_last_dictation, save_api_key, set_activation_mode, set_hotkey,
+    stop_dictation, test_groq_connection,
 };
 pub use service::{
     CacheStatsDto, ConnectionTestResult, DesktopService, DictationState, HistoryItemDto,
@@ -89,7 +90,7 @@ pub fn run() {
     let service_for_setup = service.clone();
 
     tauri::Builder::default()
-        .manage(service)
+        .manage(service.clone())
         .invoke_handler(tauri::generate_handler![
             get_api_key,
             save_api_key,
@@ -105,6 +106,8 @@ pub fn run() {
             delete_history_item,
             hide_main_window,
             hide_indicator_window,
+            cancel_dictation,
+            stop_dictation,
             retry_last_dictation,
         ])
         .plugin(tauri_plugin_autostart::init(
@@ -115,7 +118,19 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler({
                     let event_tx = event_tx.clone();
-                    move |_app, _shortcut, event| {
+                    let service_escape = service.clone();
+                    let escape_sc: Shortcut = "escape".parse().expect("Valid escape shortcut");
+                    move |_app, shortcut, event| {
+                        // Global Escape cancels active dictation session immediately
+                        if shortcut == &escape_sc && event.state() == ShortcutState::Pressed {
+                            let s = service_escape.clone();
+                            tauri::async_runtime::spawn(async move {
+                                info!("Global Escape triggered: dismissing active dictation session");
+                                s.dismiss().await;
+                            });
+                            return;
+                        }
+
                         let shortcut_event = match event.state() {
                             ShortcutState::Pressed => ShortcutEvent::Pressed,
                             ShortcutState::Released => ShortcutEvent::Released,
@@ -141,6 +156,7 @@ pub fn run() {
             // Attach state listener to emit events and control floating indicator window visibility
             let app_handle = app.handle().clone();
             let state_service = service_for_setup.clone();
+            let escape_sc: Shortcut = "escape".parse().expect("Valid escape shortcut");
             tauri::async_runtime::spawn(async move {
                 state_service
                     .add_state_listener(Arc::new(move |state: &DictationState| {
@@ -153,9 +169,13 @@ pub fn run() {
                                 | DictationState::Error { .. }
                                 | DictationState::Success { .. } => {
                                     let _ = indicator_win.show();
+                                    // Dynamically register Escape key while indicator is active
+                                    let _ = app_handle.global_shortcut().register(escape_sc);
                                 }
                                 DictationState::Idle => {
                                     let _ = indicator_win.hide();
+                                    // Cleanly unregister Escape key when idle so normal apps retain Escape
+                                    let _ = app_handle.global_shortcut().unregister(escape_sc);
                                 }
                             }
                         }

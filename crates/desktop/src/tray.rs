@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime};
@@ -5,23 +6,30 @@ use tracing::{error, info};
 
 pub const MENU_OPEN_SETTINGS: &str = "open_settings";
 pub const MENU_VIEW_HISTORY: &str = "view_history";
+pub const MENU_CANCEL_DICTATION: &str = "cancel_dictation";
 pub const MENU_QUIT: &str = "quit";
 
 /// Sets up the desktop system tray icon with context menu:
 /// - "Open Settings"
 /// - "View History"
+/// - "Cancel Dictation"
 /// - "Quit"
 ///
 /// Clicking tray icon toggles the main window visibility.
 /// Clicking "Quit" terminates the daemon.
 pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
     let open_settings =
-        MenuItem::with_id(app, MENU_OPEN_SETTINGS, "Open Settings", true, None::<&str>)?;
+        MenuItem::with_id(app, MENU_OPEN_SETTINGS, "Cài đặt (Settings)", true, None::<&str>)?;
     let view_history =
-        MenuItem::with_id(app, MENU_VIEW_HISTORY, "View History", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, "Quit", true, None::<&str>)?;
+        MenuItem::with_id(app, MENU_VIEW_HISTORY, "Lịch sử (History)", true, None::<&str>)?;
+    let cancel_dictation =
+        MenuItem::with_id(app, MENU_CANCEL_DICTATION, "Tắt phiên âm (Cancel)", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, MENU_QUIT, "Thoát (Quit)", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&open_settings, &view_history, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open_settings, &view_history, &cancel_dictation, &quit],
+    )?;
 
     let icon_bytes = include_bytes!("../icons/icon.png");
     let icon = tauri::image::Image::from_bytes(icon_bytes)?;
@@ -40,6 +48,18 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
                 info!("Tray menu: View History");
                 show_main_window(app);
                 let _ = tauri::Emitter::emit(app, "scroll-to-history", ());
+            }
+            MENU_CANCEL_DICTATION => {
+                info!("Tray menu: Cancel Dictation");
+                if let Some(indicator_win) = app.get_webview_window("indicator") {
+                    let _ = indicator_win.hide();
+                }
+                if let Some(service) = app.try_state::<Arc<crate::service::DesktopService>>() {
+                    let service = service.inner().clone();
+                    tauri::async_runtime::spawn(async move {
+                        service.dismiss().await;
+                    });
+                }
             }
             MENU_QUIT => {
                 info!("Tray menu: Quit");

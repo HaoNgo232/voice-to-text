@@ -63,6 +63,7 @@ pub struct ActivationStateMachine {
     state: ActivationState,
     tap_threshold: Duration,
     mode: ActivationMode,
+    last_press_at: Option<Instant>,
 }
 
 impl Default for ActivationStateMachine {
@@ -78,6 +79,7 @@ impl ActivationStateMachine {
             state: ActivationState::Idle,
             tap_threshold,
             mode: ActivationMode::AutoHybrid,
+            last_press_at: None,
         }
     }
 
@@ -87,6 +89,7 @@ impl ActivationStateMachine {
             state: ActivationState::Idle,
             tap_threshold,
             mode,
+            last_press_at: None,
         }
     }
 
@@ -99,6 +102,7 @@ impl ActivationStateMachine {
     pub fn set_mode(&mut self, mode: ActivationMode) {
         self.mode = mode;
         self.state = ActivationState::Idle;
+        self.last_press_at = None;
     }
 
     /// Returns the current state.
@@ -122,6 +126,7 @@ impl ActivationStateMachine {
     /// Resets the state machine back to Idle unconditionally.
     pub fn reset(&mut self) {
         self.state = ActivationState::Idle;
+        self.last_press_at = None;
     }
 
     /// Processes a shortcut event at the current time.
@@ -185,23 +190,38 @@ impl ActivationStateMachine {
 
             ActivationMode::AutoHybrid => match (self.state, event) {
                 (ActivationState::Idle, ShortcutEvent::Pressed) => {
+                    self.last_press_at = Some(now);
                     self.state = ActivationState::PressPending { pressed_at: now };
                     ActivationAction::StartSession
                 }
 
                 (ActivationState::Idle, ShortcutEvent::Released) => {
                     // Extraneous release while idle is ignored
+                    self.last_press_at = None;
                     ActivationAction::None
                 }
 
                 (ActivationState::PressPending { pressed_at }, ShortcutEvent::Pressed) => {
                     // OS keyboard repeat event while holding down Ctrl+Space:
-                    // Ignore repeat, preserve original pressed_at timestamp
-                    let _ = pressed_at;
-                    ActivationAction::None
+                    // If repeated press arrives in rapid succession (key-repeat rate), ignore repeat.
+                    // If a press arrives after a significant pause (> tap_threshold), it indicates
+                    // the OS dropped the release event and the user is tapping a second time to stop!
+                    let elapsed_since_last = self
+                        .last_press_at
+                        .map(|t| now.saturating_duration_since(t))
+                        .unwrap_or_else(|| now.saturating_duration_since(pressed_at));
+                    self.last_press_at = Some(now);
+
+                    if elapsed_since_last > self.tap_threshold {
+                        self.state = ActivationState::ReleasePendingAfterStop { stopped_at: now };
+                        ActivationAction::StopAndTranscribe
+                    } else {
+                        ActivationAction::None
+                    }
                 }
 
                 (ActivationState::PressPending { pressed_at }, ShortcutEvent::Released) => {
+                    self.last_press_at = None;
                     let elapsed = now.saturating_duration_since(pressed_at);
                     if elapsed < self.tap_threshold {
                         // Tap detected: Keep session active in Toggle mode!
@@ -217,17 +237,20 @@ impl ActivationStateMachine {
                 (ActivationState::ToggleActive, ShortcutEvent::Pressed) => {
                     // Second tap to stop toggle session:
                     // Immediately stop session and transcribe, wait for key release
+                    self.last_press_at = Some(now);
                     self.state = ActivationState::ReleasePendingAfterStop { stopped_at: now };
                     ActivationAction::StopAndTranscribe
                 }
 
                 (ActivationState::ToggleActive, ShortcutEvent::Released) => {
                     // Extraneous release during toggle session
+                    self.last_press_at = None;
                     ActivationAction::None
                 }
 
                 (ActivationState::ReleasePendingAfterStop { .. }, ShortcutEvent::Released) => {
                     // Released the second tap key
+                    self.last_press_at = None;
                     self.state = ActivationState::Idle;
                     ActivationAction::None
                 }
@@ -238,6 +261,7 @@ impl ActivationStateMachine {
                 ) => {
                     // If a new press arrives after a reasonable grace period (e.g. 400ms),
                     // treat it as a fresh press instead of dropped release
+                    self.last_press_at = Some(now);
                     if now.saturating_duration_since(stopped_at) > self.tap_threshold {
                         self.state = ActivationState::PressPending { pressed_at: now };
                         ActivationAction::StartSession
@@ -401,5 +425,37 @@ mod tests {
         // Second press stops toggle
         let act3 = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(3000));
         assert_eq!(act3, ActivationAction::StopAndTranscribe);
+    }
+
+    #[test]
+    fn test_dropped_release_second_press_stops() {
+        let mut sm = ActivationStateMachine::new(Duration::from_millis(350));
+        let t0 = Instant::now();
+
+        // 1. Initial press starts session
+        let act1 = sm.handle_event_at(ShortcutEvent::Pressed, t0);
+        assert_eq!(act1, ActivationAction::StartSession);
+        assert!(sm.is_session_active());
+
+        // 2. Rapid key repeats while holding (< 350ms interval) are ignored
+        let rep1 = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(50));
+        assert_eq!(rep1, ActivationAction::None);
+        let rep2 = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(100));
+        assert_eq!(rep2, ActivationAction::None);
+
+        // 3. User releases (OS dropped event), then taps Ctrl+Space again 2 seconds later to stop
+        let act_stop =
+            sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(2100));
+        assert_eq!(act_stop, ActivationAction::StopAndTranscribe);
+        assert!(matches!(
+            sm.state(),
+            ActivationState::ReleasePendingAfterStop { .. }
+        ));
+
+        // 4. Release event cleans up to Idle
+        let act_cleanup =
+            sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(2200));
+        assert_eq!(act_cleanup, ActivationAction::None);
+        assert!(sm.is_idle());
     }
 }

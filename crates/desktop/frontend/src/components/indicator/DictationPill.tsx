@@ -1,5 +1,12 @@
 import React from 'react';
-import { MicIcon, UpdateIcon, CheckIcon, ExclamationTriangleIcon } from '../icons';
+import {
+  MicIcon,
+  UpdateIcon,
+  CheckIcon,
+  ExclamationTriangleIcon,
+  Cross2Icon,
+  StopIcon,
+} from '../icons';
 import { HotkeyBadges } from '../common/HotkeyBadges';
 import { Waveform } from './Waveform';
 import type { DictationStateName } from '../../types';
@@ -9,6 +16,8 @@ interface DictationPillProps {
   secondsElapsed: number;
   latencyMs?: number;
   hotkey?: string;
+  onStop?: () => void;
+  onCancel?: () => void;
   onClick?: () => void;
 }
 
@@ -17,6 +26,8 @@ export const DictationPill: React.FC<DictationPillProps> = ({
   secondsElapsed,
   latencyMs,
   hotkey = 'Ctrl+Space',
+  onStop,
+  onCancel,
   onClick,
 }) => {
   const formatTimer = (totalSeconds: number): string => {
@@ -83,6 +94,38 @@ export const DictationPill: React.FC<DictationPillProps> = ({
       </div>
 
       {state === 'SessionActive' && <Waveform />}
+
+      <div className="pill-actions">
+        {state === 'SessionActive' && onStop && (
+          <button
+            type="button"
+            className="pill-btn-action pill-btn-stop"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStop();
+            }}
+            title="Dừng và chèn văn bản"
+            aria-label="Dừng và chèn văn bản"
+          >
+            <StopIcon width={11} height={11} />
+          </button>
+        )}
+
+        {onCancel && (
+          <button
+            type="button"
+            className="pill-btn-action pill-btn-cancel"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCancel();
+            }}
+            title="Tắt / Hủy phiên âm (Esc)"
+            aria-label="Tắt / Hủy phiên âm"
+          >
+            <Cross2Icon width={12} height={12} />
+          </button>
+        )}
+      </div>
     </div>
   );
 };

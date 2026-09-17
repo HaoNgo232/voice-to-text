@@ -149,6 +149,14 @@ describe('IPC Wrapper Contract & Unit Tests', () => {
       expect(purge.files_removed).toBe(3);
     });
 
+    it('returns mock response on cancel_dictation and stop_dictation', async () => {
+      const cancelRes = await safeInvoke('cancel_dictation');
+      expect(cancelRes).toBeNull();
+
+      const stopRes = await safeInvoke<string>('stop_dictation');
+      expect(stopRes).toBe('Văn bản phiên âm mẫu.');
+    });
+
     it('safeListen returns mock unlisten function without throwing', async () => {
       const unlisten = await safeListen('dictation_event', vi.fn());
       expect(typeof unlisten).toBe('function');

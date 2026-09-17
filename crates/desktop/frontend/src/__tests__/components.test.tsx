@@ -78,6 +78,30 @@ describe('Frontend Components Unit Tests', () => {
       expect(pill).not.toHaveClass('state-idle');
       expect(screen.getByText('Lỗi phiên âm')).toBeInTheDocument();
     });
+
+    it('triggers onStop and onCancel callbacks when buttons are clicked', () => {
+      const onStopMock = vi.fn();
+      const onCancelMock = vi.fn();
+      render(
+        <DictationPill
+          state="SessionActive"
+          secondsElapsed={5}
+          onStop={onStopMock}
+          onCancel={onCancelMock}
+        />
+      );
+
+      const stopBtn = screen.getByLabelText('Dừng và chèn văn bản');
+      const cancelBtn = screen.getByLabelText('Tắt / Hủy phiên âm');
+      expect(stopBtn).toBeInTheDocument();
+      expect(cancelBtn).toBeInTheDocument();
+
+      fireEvent.click(stopBtn);
+      expect(onStopMock).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(cancelBtn);
+      expect(onCancelMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('RetryToast with ErrorPayload Data Clump refactoring', () => {

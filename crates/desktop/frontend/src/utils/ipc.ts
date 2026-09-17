@@ -46,6 +46,10 @@ export async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>)
           audio_size_bytes: null,
         }
       ] as T;
+    case 'cancel_dictation':
+      return null as T;
+    case 'stop_dictation':
+      return 'Văn bản phiên âm mẫu.' as T;
     default:
       return null as T;
   }

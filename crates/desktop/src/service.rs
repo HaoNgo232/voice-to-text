@@ -199,6 +199,41 @@ impl DesktopService {
         self.emit_state(&DictationState::Idle).await;
     }
 
+    /// Explicitly stops audio capture, transcribes the Audio Buffer, injects the text into
+    /// the target cursor, and transitions the state machine to Idle.
+    pub async fn stop_and_transcribe(&self) -> Result<String, DictationError> {
+        {
+            let mut sm = self.state_machine.lock().await;
+            sm.reset();
+        }
+        self.emit_state(&DictationState::Transcribing).await;
+        let start_transcribe = Instant::now();
+        let mut engine = self.engine.lock().await;
+        match engine.trigger_release().await {
+            Ok(text) => {
+                let latency_ms = start_transcribe.elapsed().as_millis() as u64;
+                info!("Explicit stop: Transcription and injection succeeded in {latency_ms}ms: '{text}'");
+                let snippet = truncate_snippet(&text, 30);
+                self.emit_state(&DictationState::Success {
+                    latency_ms,
+                    transcript_snippet: snippet,
+                })
+                .await;
+                Ok(text)
+            }
+            Err(err) => {
+                error!("Explicit stop: Transcription / injection failed: {err}");
+                let duration = extract_buffer_duration(&engine);
+                self.emit_state(&DictationState::Error {
+                    error_message: err.to_string(),
+                    buffer_duration_sec: duration,
+                })
+                .await;
+                Err(err)
+            }
+        }
+    }
+
     /// Transitions the dictation session state back to Idle and emits `DictationState::Idle`.
     pub async fn return_to_idle(&self) {
         self.dismiss().await;
@@ -812,6 +847,31 @@ mod tests {
         let states2 = emitted_states.lock().unwrap().clone();
         assert_eq!(states2.len(), 3);
         assert_eq!(states2[2], DictationState::Idle);
+    }
+
+    #[tokio::test]
+    async fn test_service_stop_and_transcribe_explicit() {
+        let temp_dir = tempdir().expect("tempdir");
+        let text = "Dừng và chèn thủ công từ giao diện.";
+        let (service, injector) = create_test_service(text, temp_dir.path());
+
+        // Start session via hotkey press
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, Instant::now())
+            .await
+            .expect("press");
+        assert!(service.engine.lock().await.is_recording());
+
+        // Call stop_and_transcribe explicitly
+        let res = service.stop_and_transcribe().await.expect("stop & transcribe");
+        assert_eq!(res, text);
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(text));
+        assert!(!service.engine.lock().await.is_recording());
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::Idle
+        );
     }
 
     #[test]
