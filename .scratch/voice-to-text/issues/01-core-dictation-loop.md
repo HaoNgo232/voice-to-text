@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Capture microphone input as raw PCM audio stream and encode into clean 16kHz mono WAV.
-- [ ] Implement `GroqWhisperAdapter` to authenticate and dispatch audio to the Groq Cloud endpoint.
-- [ ] Transcribe mixed Vietnamese and English speech with proper diacritics and return the transcript string.
-- [ ] Include automated integration test using `FakeSpeechRecognizer` and a canned WAV fixture asserting transcript correctness.
+- [x] Capture microphone input as raw PCM audio stream and encode into clean 16kHz mono WAV.
+- [x] Implement `GroqWhisperAdapter` to authenticate and dispatch audio to the Groq Cloud endpoint.
+- [x] Transcribe mixed Vietnamese and English speech with proper diacritics and return the transcript string.
+- [x] Include automated integration test using `FakeSpeechRecognizer` and a canned WAV fixture asserting transcript correctness.

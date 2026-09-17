@@ -1,0 +1,166 @@
+use async_trait::async_trait;
+use reqwest::multipart::{Form, Part};
+use reqwest::Client;
+use serde::Deserialize;
+
+use super::traits::SpeechRecognizer;
+use crate::audio::AudioBuffer;
+use crate::error::RecognizerError;
+
+pub const GROQ_API_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
+pub const DEFAULT_GROQ_MODEL: &str = "whisper-large-v3-turbo";
+
+/// Configuration for Groq Whisper Cloud API.
+#[derive(Debug, Clone)]
+pub struct GroqConfig {
+    pub api_key: String,
+    pub model: String,
+    pub endpoint: String,
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+    pub temperature: Option<f32>,
+}
+
+impl GroqConfig {
+    pub fn new(api_key: impl Into<String>) -> Self {
+        Self {
+            api_key: api_key.into(),
+            model: DEFAULT_GROQ_MODEL.to_string(),
+            endpoint: GROQ_API_URL.to_string(),
+            language: None,
+            prompt: None,
+            temperature: Some(0.0),
+        }
+    }
+
+    pub fn from_env() -> Result<Self, RecognizerError> {
+        let key = std::env::var("GROQ_API_KEY").map_err(|_| RecognizerError::ApiKeyMissing)?;
+        if key.trim().is_empty() {
+            return Err(RecognizerError::ApiKeyMissing);
+        }
+        Ok(Self::new(key))
+    }
+
+    pub fn with_language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
+    }
+
+    pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.prompt = Some(prompt.into());
+        self
+    }
+
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = model.into();
+        self
+    }
+}
+
+#[derive(Deserialize)]
+struct GroqTranscriptionResponse {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct GroqErrorResponse {
+    error: Option<GroqErrorDetail>,
+}
+
+#[derive(Deserialize)]
+struct GroqErrorDetail {
+    message: Option<String>,
+}
+
+/// Production SpeechRecognizer adapter communicating with Groq Whisper Cloud API.
+pub struct GroqWhisperAdapter {
+    config: GroqConfig,
+    client: Client,
+}
+
+impl GroqWhisperAdapter {
+    pub fn new(config: GroqConfig) -> Self {
+        Self {
+            config,
+            client: Client::new(),
+        }
+    }
+
+    pub fn from_env() -> Result<Self, RecognizerError> {
+        let config = GroqConfig::from_env()?;
+        Ok(Self::new(config))
+    }
+
+    pub fn with_api_key(api_key: impl Into<String>) -> Self {
+        Self::new(GroqConfig::new(api_key))
+    }
+}
+
+#[async_trait]
+impl SpeechRecognizer for GroqWhisperAdapter {
+    async fn transcribe(&self, audio: &AudioBuffer) -> Result<String, RecognizerError> {
+        let wav_bytes = audio
+            .to_16k_mono()
+            .to_wav_bytes()
+            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+
+        let audio_part = Part::bytes(wav_bytes)
+            .file_name("audio.wav")
+            .mime_str("audio/wav")
+            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+
+        let mut form = Form::new()
+            .part("file", audio_part)
+            .text("model", self.config.model.clone())
+            .text("response_format", "json");
+
+        if let Some(ref lang) = self.config.language {
+            form = form.text("language", lang.clone());
+        }
+
+        if let Some(ref prompt) = self.config.prompt {
+            form = form.text("prompt", prompt.clone());
+        }
+
+        if let Some(temp) = self.config.temperature {
+            form = form.text("temperature", temp.to_string());
+        }
+
+        let response = self
+            .client
+            .post(&self.config.endpoint)
+            .bearer_auth(&self.config.api_key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+
+        let status = response.status();
+        let body_bytes = response
+            .bytes()
+            .await
+            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+
+        if !status.is_success() {
+            let error_msg =
+                if let Ok(err_resp) = serde_json::from_slice::<GroqErrorResponse>(&body_bytes) {
+                    err_resp
+                        .error
+                        .and_then(|e| e.message)
+                        .unwrap_or_else(|| String::from_utf8_lossy(&body_bytes).to_string())
+                } else {
+                    String::from_utf8_lossy(&body_bytes).to_string()
+                };
+
+            return Err(RecognizerError::ApiError {
+                status: status.as_u16(),
+                message: error_msg,
+            });
+        }
+
+        let parsed: GroqTranscriptionResponse = serde_json::from_slice(&body_bytes)
+            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+
+        Ok(parsed.text.trim().to_string())
+    }
+}

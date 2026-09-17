@@ -1,0 +1,66 @@
+use thiserror::Error;
+
+#[derive(Error, Debug)]
+pub enum AudioError {
+    #[error("Audio device unavailable: {0}")]
+    DeviceUnavailable(String),
+
+    #[error("Audio stream error: {0}")]
+    StreamError(String),
+
+    #[error("Unsupported audio format: {0}")]
+    UnsupportedFormat(String),
+
+    #[error("WAV encoding error: {0}")]
+    WavEncodeError(String),
+
+    #[error("WAV decoding error: {0}")]
+    WavDecodeError(String),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Audio buffer is empty")]
+    EmptyBuffer,
+}
+
+#[derive(Error, Debug)]
+pub enum RecognizerError {
+    #[error(
+        "Groq API key is missing. Set GROQ_API_KEY environment variable or provide it in config."
+    )]
+    ApiKeyMissing,
+
+    #[error("HTTP client error: {0}")]
+    HttpError(String),
+
+    #[error("Speech recognition API error (HTTP {status}): {message}")]
+    ApiError { status: u16, message: String },
+
+    #[error("Serialization / parsing error: {0}")]
+    SerializationError(String),
+
+    #[error("Simulated recognizer error: {0}")]
+    SimulationError(String),
+}
+
+#[derive(Error, Debug)]
+pub enum DictationError {
+    #[error("Audio error: {0}")]
+    Audio(#[from] AudioError),
+
+    #[error("Speech recognition error: {0}")]
+    Recognizer(#[from] RecognizerError),
+
+    #[error("No audio was captured")]
+    NoAudioCaptured,
+
+    #[error("No previous audio session available to retry")]
+    NoPreviousSession,
+
+    #[error("Dictation session is already recording")]
+    AlreadyRecording,
+
+    #[error("Dictation session is not currently recording")]
+    NotRecording,
+}
