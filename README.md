@@ -60,7 +60,7 @@ voice-to-text/
 
 ### 1. Toolchains
 - **Rust:** 1.75+ (install via [rustup](https://rustup.rs/))
-- **Node.js:** v20+ with **pnpm** (`corepack enable && corepack prepare pnpm@latest --activate`)
+- **Bun:** v1.1+ (install via `curl -fsSL https://bun.sh/install | bash`)
 
 ### 2. Linux System Dependencies
 On Debian/Ubuntu-based distributions:
@@ -91,8 +91,8 @@ cd voice-to-text
 ### 2. Install Frontend Dependencies & Build Bundle
 ```bash
 cd crates/desktop/frontend
-pnpm install
-pnpm build
+bun install
+bun run build
 cd ../../..
 ```
 
@@ -139,17 +139,17 @@ cargo clippy --all-targets -- -D warnings
 cd crates/desktop/frontend
 
 # Run component and Tauri IPC contract unit tests
-pnpm test
+bun run test
 
 # Run TypeScript type check and Vite production build
-pnpm build
+bun run build
 ```
 
 ### Frontend Development Mode
 To develop the frontend with Vite hot reload:
 ```bash
 cd crates/desktop/frontend
-pnpm dev
+bun run dev
 ```
 Navigate to:
 - `http://localhost:5173/` (Dashboard: Settings & History)
@@ -183,7 +183,7 @@ Contributions are welcome! Please follow these steps:
 2. Adhere to the code standards:
    - Rust code must format cleanly (`cargo fmt --check`) and pass `cargo clippy --all-targets -- -D warnings`.
    - Frontend components must follow the `minimalist-ui` guidelines (off-black `#111111`, Warm Bone `#F7F6F3`, muted pastels, no generic thin-line icon libraries).
-3. Ensure all tests pass (`cargo test --workspace && pnpm --prefix crates/desktop/frontend test`).
+3. Ensure all tests pass (`cargo test --workspace && bun run --cwd crates/desktop/frontend test`).
 4. Commit your changes with conventional commit messages (`feat: ...`, `fix: ...`).
 5. Open a Pull Request against `master`.
 

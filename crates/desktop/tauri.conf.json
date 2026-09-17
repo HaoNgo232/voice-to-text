@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.voicetotext.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --prefix frontend dev",
-    "beforeBuildCommand": "pnpm --prefix frontend build",
+    "beforeDevCommand": "bun run --cwd frontend dev",
+    "beforeBuildCommand": "bun run --cwd frontend build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "./frontend/dist"
   },
