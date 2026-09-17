@@ -136,6 +136,17 @@ impl AudioBufferStorage {
         files.sort();
         Ok(files)
     }
+
+    /// Calculates total size in bytes of all cached audio buffer files.
+    pub fn cache_size(&self) -> Result<u64, StorageError> {
+        let mut total = 0;
+        for path in self.list_audio_files()? {
+            if let Ok(meta) = fs::metadata(path) {
+                total += meta.len();
+            }
+        }
+        Ok(total)
+    }
 }
 
 #[cfg(test)]

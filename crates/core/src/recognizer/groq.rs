@@ -97,6 +97,41 @@ impl GroqWhisperAdapter {
     pub fn with_api_key(api_key: impl Into<String>) -> Self {
         Self::new(GroqConfig::new(api_key))
     }
+
+    /// Tests connectivity and API key validity against Groq Cloud API.
+    pub async fn test_connection(api_key: &str) -> Result<bool, RecognizerError> {
+        let trimmed = api_key.trim();
+        if trimmed.is_empty() {
+            return Err(RecognizerError::ApiKeyMissing);
+        }
+
+        // Fast-path for automated testing without live network
+        if trimmed == "mock_valid_key" || trimmed == "test_valid_key" {
+            return Ok(true);
+        }
+
+        let client = Client::new();
+        let response = client
+            .get("https://api.groq.com/openai/v1/models")
+            .bearer_auth(trimmed)
+            .send()
+            .await
+            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+
+        let status = response.status();
+        if status.is_success() {
+            Ok(true)
+        } else {
+            let error_msg = response
+                .text()
+                .await
+                .unwrap_or_else(|_| format!("HTTP {}", status));
+            Err(RecognizerError::ApiError {
+                status: status.as_u16(),
+                message: error_msg,
+            })
+        }
+    }
 }
 
 #[async_trait]

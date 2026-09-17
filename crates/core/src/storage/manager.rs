@@ -97,6 +97,23 @@ impl StorageManager {
     pub fn history(&self) -> Vec<TranscriptRecord> {
         self.history_store.records().to_vec()
     }
+
+    /// Calculates total size in bytes of all cached audio buffer files.
+    pub fn cache_size(&self) -> Result<u64, StorageError> {
+        self.audio_storage.cache_size()
+    }
+
+    /// Deletes a specific transcription history record and unlinks its audio buffer file if present.
+    pub fn delete_history_record(&mut self, id: &str) -> Result<bool, StorageError> {
+        if let Some(record) = self.history_store.records().iter().find(|r| r.id == id) {
+            if let Some(ref path) = record.audio_file_path {
+                if path.exists() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        self.history_store.delete_record(id)
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,22 @@
+use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
 /// Default threshold to distinguish between a quick tap (Toggle mode)
 /// and a sustained hold (Push-to-Talk mode).
 pub const DEFAULT_TAP_THRESHOLD: Duration = Duration::from_millis(350);
+
+/// User-configurable activation mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationMode {
+    /// Differentiates between a quick tap (Toggle) and a sustained hold (Push-to-Talk).
+    #[default]
+    AutoHybrid,
+    /// Dictation is active only while the hotkey is held down.
+    PushToTalk,
+    /// Tap to start listening, tap again to stop and transcribe.
+    Toggle,
+}
 
 /// Key event emitted by the global shortcut listener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +62,7 @@ pub enum ActivationState {
 pub struct ActivationStateMachine {
     state: ActivationState,
     tap_threshold: Duration,
+    mode: ActivationMode,
 }
 
 impl Default for ActivationStateMachine {
@@ -62,7 +77,28 @@ impl ActivationStateMachine {
         Self {
             state: ActivationState::Idle,
             tap_threshold,
+            mode: ActivationMode::AutoHybrid,
         }
+    }
+
+    /// Creates an activation state machine with an explicit mode and tap threshold.
+    pub fn with_mode(tap_threshold: Duration, mode: ActivationMode) -> Self {
+        Self {
+            state: ActivationState::Idle,
+            tap_threshold,
+            mode,
+        }
+    }
+
+    /// Returns current activation mode.
+    pub fn mode(&self) -> ActivationMode {
+        self.mode
+    }
+
+    /// Updates the activation mode, resetting state to Idle.
+    pub fn set_mode(&mut self, mode: ActivationMode) {
+        self.mode = mode;
+        self.state = ActivationState::Idle;
     }
 
     /// Returns the current state.
@@ -95,65 +131,121 @@ impl ActivationStateMachine {
 
     /// Processes a shortcut event at a deterministic timestamp (enables deterministic testing).
     pub fn handle_event_at(&mut self, event: ShortcutEvent, now: Instant) -> ActivationAction {
-        match (self.state, event) {
-            (ActivationState::Idle, ShortcutEvent::Pressed) => {
-                self.state = ActivationState::PressPending { pressed_at: now };
-                ActivationAction::StartSession
-            }
-
-            (ActivationState::Idle, ShortcutEvent::Released) => {
-                // Extraneous release while idle is ignored
-                ActivationAction::None
-            }
-
-            (ActivationState::PressPending { pressed_at }, ShortcutEvent::Pressed) => {
-                // OS keyboard repeat event while holding down Ctrl+Space:
-                // Ignore repeat, preserve original pressed_at timestamp
-                let _ = pressed_at;
-                ActivationAction::None
-            }
-
-            (ActivationState::PressPending { pressed_at }, ShortcutEvent::Released) => {
-                let elapsed = now.saturating_duration_since(pressed_at);
-                if elapsed < self.tap_threshold {
-                    // Tap detected: Keep session active in Toggle mode!
-                    self.state = ActivationState::ToggleActive;
-                    ActivationAction::None
-                } else {
-                    // Hold detected: Push-to-Talk completed on key release!
+        match self.mode {
+            ActivationMode::PushToTalk => match (self.state, event) {
+                (ActivationState::Idle, ShortcutEvent::Pressed) => {
+                    self.state = ActivationState::PressPending { pressed_at: now };
+                    ActivationAction::StartSession
+                }
+                (ActivationState::Idle, ShortcutEvent::Released) => ActivationAction::None,
+                (ActivationState::PressPending { .. }, ShortcutEvent::Pressed) => {
+                    ActivationAction::None // Key repeat
+                }
+                (ActivationState::PressPending { .. }, ShortcutEvent::Released) => {
                     self.state = ActivationState::Idle;
                     ActivationAction::StopAndTranscribe
                 }
-            }
-
-            (ActivationState::ToggleActive, ShortcutEvent::Pressed) => {
-                // Second tap to stop toggle session:
-                // Immediately stop session and transcribe, wait for key release
-                self.state = ActivationState::ReleasePendingAfterStop { stopped_at: now };
-                ActivationAction::StopAndTranscribe
-            }
-
-            (ActivationState::ToggleActive, ShortcutEvent::Released) => {
-                // Extraneous release during toggle session
-                ActivationAction::None
-            }
-
-            (ActivationState::ReleasePendingAfterStop { .. }, ShortcutEvent::Released) => {
-                // Released the second tap key
-                self.state = ActivationState::Idle;
-                ActivationAction::None
-            }
-
-            (ActivationState::ReleasePendingAfterStop { stopped_at }, ShortcutEvent::Pressed) => {
-                // If a new press arrives after a reasonable grace period (e.g. 400ms),
-                // treat it as a fresh press instead of dropped release
-                if now.saturating_duration_since(stopped_at) > self.tap_threshold {
-                    self.state = ActivationState::PressPending { pressed_at: now };
-                    ActivationAction::StartSession
-                } else {
+                _ => {
+                    self.state = ActivationState::Idle;
                     ActivationAction::None
                 }
-            }
+            },
+
+            ActivationMode::Toggle => match (self.state, event) {
+                (ActivationState::Idle, ShortcutEvent::Pressed) => {
+                    self.state = ActivationState::ToggleActive;
+                    ActivationAction::StartSession
+                }
+                (ActivationState::Idle, ShortcutEvent::Released) => ActivationAction::None,
+                (ActivationState::ToggleActive, ShortcutEvent::Pressed) => {
+                    self.state = ActivationState::ReleasePendingAfterStop { stopped_at: now };
+                    ActivationAction::StopAndTranscribe
+                }
+                (ActivationState::ToggleActive, ShortcutEvent::Released) => ActivationAction::None,
+                (ActivationState::ReleasePendingAfterStop { .. }, ShortcutEvent::Released) => {
+                    self.state = ActivationState::Idle;
+                    ActivationAction::None
+                }
+                (
+                    ActivationState::ReleasePendingAfterStop { stopped_at },
+                    ShortcutEvent::Pressed,
+                ) => {
+                    if now.saturating_duration_since(stopped_at) > self.tap_threshold {
+                        self.state = ActivationState::ToggleActive;
+                        ActivationAction::StartSession
+                    } else {
+                        ActivationAction::None
+                    }
+                }
+                _ => {
+                    self.state = ActivationState::Idle;
+                    ActivationAction::None
+                }
+            },
+
+            ActivationMode::AutoHybrid => match (self.state, event) {
+                (ActivationState::Idle, ShortcutEvent::Pressed) => {
+                    self.state = ActivationState::PressPending { pressed_at: now };
+                    ActivationAction::StartSession
+                }
+
+                (ActivationState::Idle, ShortcutEvent::Released) => {
+                    // Extraneous release while idle is ignored
+                    ActivationAction::None
+                }
+
+                (ActivationState::PressPending { pressed_at }, ShortcutEvent::Pressed) => {
+                    // OS keyboard repeat event while holding down Ctrl+Space:
+                    // Ignore repeat, preserve original pressed_at timestamp
+                    let _ = pressed_at;
+                    ActivationAction::None
+                }
+
+                (ActivationState::PressPending { pressed_at }, ShortcutEvent::Released) => {
+                    let elapsed = now.saturating_duration_since(pressed_at);
+                    if elapsed < self.tap_threshold {
+                        // Tap detected: Keep session active in Toggle mode!
+                        self.state = ActivationState::ToggleActive;
+                        ActivationAction::None
+                    } else {
+                        // Hold detected: Push-to-Talk completed on key release!
+                        self.state = ActivationState::Idle;
+                        ActivationAction::StopAndTranscribe
+                    }
+                }
+
+                (ActivationState::ToggleActive, ShortcutEvent::Pressed) => {
+                    // Second tap to stop toggle session:
+                    // Immediately stop session and transcribe, wait for key release
+                    self.state = ActivationState::ReleasePendingAfterStop { stopped_at: now };
+                    ActivationAction::StopAndTranscribe
+                }
+
+                (ActivationState::ToggleActive, ShortcutEvent::Released) => {
+                    // Extraneous release during toggle session
+                    ActivationAction::None
+                }
+
+                (ActivationState::ReleasePendingAfterStop { .. }, ShortcutEvent::Released) => {
+                    // Released the second tap key
+                    self.state = ActivationState::Idle;
+                    ActivationAction::None
+                }
+
+                (
+                    ActivationState::ReleasePendingAfterStop { stopped_at },
+                    ShortcutEvent::Pressed,
+                ) => {
+                    // If a new press arrives after a reasonable grace period (e.g. 400ms),
+                    // treat it as a fresh press instead of dropped release
+                    if now.saturating_duration_since(stopped_at) > self.tap_threshold {
+                        self.state = ActivationState::PressPending { pressed_at: now };
+                        ActivationAction::StartSession
+                    } else {
+                        ActivationAction::None
+                    }
+                }
+            },
         }
     }
 }
@@ -271,5 +363,43 @@ mod tests {
         let act = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(2600));
         assert_eq!(act, ActivationAction::StartSession);
         assert!(sm.is_session_active());
+    }
+
+    #[test]
+    fn test_explicit_push_to_talk_mode() {
+        let mut sm = ActivationStateMachine::with_mode(
+            Duration::from_millis(350),
+            ActivationMode::PushToTalk,
+        );
+        let t0 = Instant::now();
+
+        // Quick release (< 350ms) in PushToTalk still stops immediately
+        let act1 = sm.handle_event_at(ShortcutEvent::Pressed, t0);
+        assert_eq!(act1, ActivationAction::StartSession);
+
+        let act2 = sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(100));
+        assert_eq!(act2, ActivationAction::StopAndTranscribe);
+        assert!(sm.is_idle());
+    }
+
+    #[test]
+    fn test_explicit_toggle_mode() {
+        let mut sm =
+            ActivationStateMachine::with_mode(Duration::from_millis(350), ActivationMode::Toggle);
+        let t0 = Instant::now();
+
+        // Press starts toggle
+        let act1 = sm.handle_event_at(ShortcutEvent::Pressed, t0);
+        assert_eq!(act1, ActivationAction::StartSession);
+        assert_eq!(sm.state(), ActivationState::ToggleActive);
+
+        // Long hold release does not stop in Toggle mode
+        let act2 = sm.handle_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(1500));
+        assert_eq!(act2, ActivationAction::None);
+        assert_eq!(sm.state(), ActivationState::ToggleActive);
+
+        // Second press stops toggle
+        let act3 = sm.handle_event_at(ShortcutEvent::Pressed, t0 + Duration::from_millis(3000));
+        assert_eq!(act3, ActivationAction::StopAndTranscribe);
     }
 }

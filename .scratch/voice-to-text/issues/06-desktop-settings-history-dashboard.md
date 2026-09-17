@@ -4,12 +4,12 @@
 
 **Blocked by:** 05: Desktop Floating Indicator (Pill) & Retry Toast UI
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Window opens on system tray click and hides on close without terminating the daemon.
-- [ ] Implement masked Groq API Key input field with secure local storage and connection testing badge.
-- [ ] Display current global hotkey configuration (`Ctrl + Space`) with option to modify.
-- [ ] Display activation mode selector (Push-to-Talk vs Toggle vs Auto-hybrid).
-- [ ] Display current audio cache size in MB with a one-click `[Dọn dẹp cache tức thì]` action that wipes cached audio files.
-- [ ] Render transcription history list displaying timestamp, audio duration, file size, text snippet, audio playback player, and copy button.
-- [ ] Built with HTML/CSS/JS frontend adapted directly from `prototype/desktop.html` adhering to `minimalist-ui`.
+- [x] Window opens on system tray click and hides on close without terminating the daemon.
+- [x] Implement masked Groq API Key input field with secure local storage and connection testing badge.
+- [x] Display current global hotkey configuration (`Ctrl + Space`) with option to modify.
+- [x] Display activation mode selector (Push-to-Talk vs Toggle vs Auto-hybrid).
+- [x] Display current audio cache size in MB with a one-click `[Dọn dẹp cache tức thì]` action that wipes cached audio files.
+- [x] Render transcription history list displaying timestamp, audio duration, file size, text snippet, audio playback player, and copy button.
+- [x] Built with HTML/CSS/JS frontend adapted directly from `prototype/desktop.html` adhering to `minimalist-ui`.

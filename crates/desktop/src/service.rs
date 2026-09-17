@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
@@ -6,9 +7,68 @@ use tracing::{error, info};
 use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::error::DictationError;
 
-use crate::activation::{ActivationAction, ActivationState, ActivationStateMachine, ShortcutEvent};
+use crate::activation::{
+    ActivationAction, ActivationMode, ActivationState, ActivationStateMachine, ShortcutEvent,
+};
+use crate::settings::SettingsStore;
 
 use serde::{Deserialize, Serialize};
+
+/// Base64 encoding helper (RFC 4648 standard)
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const CHARSET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+
+        out.push(CHARSET[(b0 >> 2) as usize] as char);
+        out.push(CHARSET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(CHARSET[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(CHARSET[(b2 & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CacheStatsDto {
+    pub file_count: usize,
+    pub bytes: u64,
+    pub megabytes: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PurgeStatsDto {
+    pub files_removed: usize,
+    pub bytes_reclaimed: u64,
+    pub megabytes_reclaimed: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryItemDto {
+    pub id: String,
+    pub timestamp: String,
+    pub timestamp_epoch_ms: i64,
+    pub duration_sec: f32,
+    pub transcript_text: String,
+    pub has_audio: bool,
+    pub audio_size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionTestResult {
+    pub success: bool,
+    pub message: String,
+}
 
 /// Visual / feedback state emitted by the dictation lifecycle to the floating indicator window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,15 +118,39 @@ pub struct DesktopService {
     state_machine: Mutex<ActivationStateMachine>,
     engine: Arc<Mutex<DictationEngine>>,
     state_listeners: Mutex<Vec<StateListener>>,
+    settings_store: Mutex<SettingsStore>,
 }
 
 impl DesktopService {
     /// Creates a new `DesktopService` wrapping a `DictationEngine`.
     pub fn new(engine: Arc<Mutex<DictationEngine>>) -> Self {
+        let settings_file = std::env::temp_dir()
+            .join("voice_to_text_buffer")
+            .join("settings.json");
+        Self::with_settings_store(engine, SettingsStore::new(settings_file))
+    }
+
+    /// Creates a new `DesktopService` with an explicit settings store path.
+    pub fn with_settings_path(
+        engine: Arc<Mutex<DictationEngine>>,
+        settings_file: impl Into<PathBuf>,
+    ) -> Self {
+        Self::with_settings_store(engine, SettingsStore::new(settings_file))
+    }
+
+    /// Creates a new `DesktopService` with a preconfigured `SettingsStore`.
+    pub fn with_settings_store(
+        engine: Arc<Mutex<DictationEngine>>,
+        settings_store: SettingsStore,
+    ) -> Self {
+        let mode = settings_store.get().activation_mode;
+        let mut sm = ActivationStateMachine::default();
+        sm.set_mode(mode);
         Self {
-            state_machine: Mutex::new(ActivationStateMachine::default()),
+            state_machine: Mutex::new(sm),
             engine,
             state_listeners: Mutex::new(Vec::new()),
+            settings_store: Mutex::new(settings_store),
         }
     }
 
@@ -76,10 +160,18 @@ impl DesktopService {
         engine: Arc<Mutex<DictationEngine>>,
         tap_threshold: std::time::Duration,
     ) -> Self {
+        let settings_file = std::env::temp_dir()
+            .join("voice_to_text_buffer")
+            .join("settings.json");
+        let settings_store = SettingsStore::new(settings_file);
+        let mode = settings_store.get().activation_mode;
+        let mut sm = ActivationStateMachine::new(tap_threshold);
+        sm.set_mode(mode);
         Self {
-            state_machine: Mutex::new(ActivationStateMachine::new(tap_threshold)),
+            state_machine: Mutex::new(sm),
             engine,
             state_listeners: Mutex::new(Vec::new()),
+            settings_store: Mutex::new(settings_store),
         }
     }
 
@@ -230,6 +322,201 @@ impl DesktopService {
                 Err(err)
             }
         }
+    }
+
+    /// Returns the currently configured Groq API key, if any.
+    pub async fn get_api_key(&self) -> Option<String> {
+        let store = self.settings_store.lock().await;
+        store
+            .get()
+            .groq_api_key
+            .clone()
+            .or_else(|| std::env::var("GROQ_API_KEY").ok())
+    }
+
+    /// Saves and applies a new Groq Cloud API Key.
+    pub async fn save_api_key(&self, api_key: String) -> Result<(), String> {
+        let trimmed = api_key.trim().to_string();
+        {
+            let mut store = self.settings_store.lock().await;
+            let mut current = store.get().clone();
+            current.groq_api_key = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.clone())
+            };
+            store.update(current).map_err(|e| e.to_string())?;
+        }
+
+        // Apply new key to DictationEngine recognizer
+        let adapter: Arc<dyn voice_to_text_core::recognizer::SpeechRecognizer> =
+            if trimmed.is_empty() {
+                Arc::new(
+                    voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
+                        "Chưa cấu hình Groq API Key.",
+                    ),
+                )
+            } else {
+                Arc::new(voice_to_text_core::recognizer::GroqWhisperAdapter::with_api_key(trimmed))
+            };
+        let mut engine = self.engine.lock().await;
+        engine.set_recognizer(adapter);
+        info!("Updated dictation engine with new Groq API key");
+        Ok(())
+    }
+
+    /// Validates a Groq API Key by testing connectivity against Groq Cloud API.
+    pub async fn test_groq_connection(
+        &self,
+        candidate_key: Option<String>,
+    ) -> ConnectionTestResult {
+        let key = match candidate_key.filter(|k| !k.trim().is_empty()) {
+            Some(k) => k,
+            None => match self.get_api_key().await {
+                Some(k) if !k.trim().is_empty() => k,
+                _ => {
+                    return ConnectionTestResult {
+                        success: false,
+                        message: "Chưa cấu hình Groq API Key.".to_string(),
+                    };
+                }
+            },
+        };
+
+        match voice_to_text_core::recognizer::GroqWhisperAdapter::test_connection(&key).await {
+            Ok(true) => ConnectionTestResult {
+                success: true,
+                message: "Đã kết nối thành công tới Groq Cloud API.".to_string(),
+            },
+            Ok(false) => ConnectionTestResult {
+                success: false,
+                message: "Không thể xác thực với Groq API.".to_string(),
+            },
+            Err(err) => ConnectionTestResult {
+                success: false,
+                message: format!("Lỗi kết nối Groq API: {err}"),
+            },
+        }
+    }
+
+    /// Returns the currently active global hotkey.
+    pub async fn get_hotkey(&self) -> String {
+        let store = self.settings_store.lock().await;
+        store.get().hotkey.clone()
+    }
+
+    /// Updates the configured hotkey.
+    pub async fn set_hotkey(&self, new_hotkey: String) -> Result<(), String> {
+        let trimmed = new_hotkey.trim().to_lowercase();
+        if trimmed.is_empty() {
+            return Err("Phím tắt không được để trống".to_string());
+        }
+        let mut store = self.settings_store.lock().await;
+        let mut current = store.get().clone();
+        current.hotkey = trimmed;
+        store.update(current).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Returns the current activation mode.
+    pub async fn get_activation_mode(&self) -> ActivationMode {
+        self.state_machine.lock().await.mode()
+    }
+
+    /// Updates the activation mode and persists it to settings.
+    pub async fn set_activation_mode(&self, mode: ActivationMode) -> Result<(), String> {
+        {
+            let mut sm = self.state_machine.lock().await;
+            sm.set_mode(mode);
+        }
+        let mut store = self.settings_store.lock().await;
+        let mut current = store.get().clone();
+        current.activation_mode = mode;
+        store.update(current).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Computes and returns audio buffer cache usage statistics.
+    pub async fn get_cache_stats(&self) -> Result<CacheStatsDto, DictationError> {
+        let engine = self.engine.lock().await;
+        let bytes = engine.cache_size()?;
+        let file_count = engine.storage().audio_storage().list_audio_files()?.len();
+        let megabytes = (bytes as f64) / (1024.0 * 1024.0);
+        Ok(CacheStatsDto {
+            file_count,
+            bytes,
+            megabytes,
+        })
+    }
+
+    /// Immediately wipes all cached audio files while indefinitely preserving transcripts.
+    pub async fn purge_cache(&self) -> Result<PurgeStatsDto, DictationError> {
+        let mut engine = self.engine.lock().await;
+        let stats = engine.purge_audio_cache()?;
+        let megabytes_reclaimed = (stats.bytes_reclaimed as f64) / (1024.0 * 1024.0);
+        Ok(PurgeStatsDto {
+            files_removed: stats.files_removed,
+            bytes_reclaimed: stats.bytes_reclaimed,
+            megabytes_reclaimed,
+        })
+    }
+
+    /// Retrieves all historical transcription sessions, sorted with newest first.
+    pub async fn get_transcription_history(&self) -> Vec<HistoryItemDto> {
+        let engine = self.engine.lock().await;
+        let records = engine.history();
+        let mut items: Vec<HistoryItemDto> = records
+            .into_iter()
+            .map(|r| {
+                let (has_audio, audio_size_bytes) = match &r.audio_file_path {
+                    Some(path) if path.exists() => {
+                        let size = std::fs::metadata(path).ok().map(|m| m.len());
+                        (true, size)
+                    }
+                    _ => (false, None),
+                };
+                HistoryItemDto {
+                    id: r.id,
+                    timestamp: r.timestamp.to_rfc3339(),
+                    timestamp_epoch_ms: r.timestamp.timestamp_millis(),
+                    duration_sec: r.duration_sec,
+                    transcript_text: r.transcript_text,
+                    has_audio,
+                    audio_size_bytes,
+                }
+            })
+            .collect();
+        items.sort_by(|a, b| b.timestamp_epoch_ms.cmp(&a.timestamp_epoch_ms));
+        items
+    }
+
+    /// Retrieves binary audio buffer as base64 data URL for a given session ID.
+    pub async fn get_audio_data(&self, id: &str) -> Result<String, String> {
+        let engine = self.engine.lock().await;
+        let records = engine.history();
+        let record = records
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| format!("Không tìm thấy bản ghi phiên âm có ID '{id}'"))?;
+
+        let audio_path = record
+            .audio_file_path
+            .as_ref()
+            .ok_or_else(|| "Audio buffer đã bị xóa hoặc hết hạn".to_string())?;
+
+        if !audio_path.exists() {
+            return Err("Tệp audio buffer không còn tồn tại trên ổ đĩa".to_string());
+        }
+
+        let bytes = std::fs::read(audio_path).map_err(|e| format!("Lỗi đọc tệp audio: {e}"))?;
+        let base64_str = base64_encode(&bytes);
+        Ok(format!("data:audio/wav;base64,{base64_str}"))
+    }
+
+    /// Deletes a specific history record and its associated audio file.
+    pub async fn delete_history_item(&self, id: &str) -> Result<bool, String> {
+        let mut engine = self.engine.lock().await;
+        engine.delete_history_record(id).map_err(|e| e.to_string())
     }
 }
 

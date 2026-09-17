@@ -85,6 +85,16 @@ impl DictationEngine {
         self.injector.as_ref()
     }
 
+    /// Sets or replaces the SpeechRecognizer on this DictationEngine.
+    pub fn set_recognizer(&mut self, recognizer: Arc<dyn SpeechRecognizer>) {
+        self.recognizer = recognizer;
+    }
+
+    /// Access the active SpeechRecognizer.
+    pub fn recognizer(&self) -> &Arc<dyn SpeechRecognizer> {
+        &self.recognizer
+    }
+
     /// Starts capturing audio through the audio source (Dictation Session activation).
     pub fn start_session(&mut self) -> Result<(), DictationError> {
         if self.audio_source.is_recording() {
@@ -255,6 +265,16 @@ impl DictationEngine {
     /// Access mutable reference to the underlying StorageManager.
     pub fn storage_mut(&mut self) -> &mut StorageManager {
         &mut self.storage
+    }
+
+    /// Calculates total size in bytes of all cached audio buffer files.
+    pub fn cache_size(&self) -> Result<u64, DictationError> {
+        Ok(self.storage.cache_size()?)
+    }
+
+    /// Deletes a specific transcription history record and its associated audio file.
+    pub fn delete_history_record(&mut self, id: &str) -> Result<bool, DictationError> {
+        Ok(self.storage.delete_history_record(id)?)
     }
 }
 

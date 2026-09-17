@@ -106,6 +106,18 @@ impl TranscriptionHistoryStore {
         fs::write(&self.history_file, json)?;
         Ok(())
     }
+
+    /// Deletes a transcript record by ID and updates the persistent JSON file.
+    pub fn delete_record(&mut self, id: &str) -> Result<bool, StorageError> {
+        let prev_len = self.records.len();
+        self.records.retain(|r| r.id != id);
+        if self.records.len() != prev_len {
+            self.save()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 #[cfg(test)]

@@ -169,3 +169,98 @@ async fn test_desktop_floating_indicator_state_machine_and_retry_toast() {
         assert_eq!(states[5], voice_to_text_desktop::DictationState::Idle);
     }
 }
+
+#[tokio::test]
+async fn test_desktop_dashboard_settings_and_history_integration() {
+    let temp_dir = tempdir().expect("tempdir");
+    let canned = "Kiểm tra tích hợp Dashboard cài đặt và lịch sử phiên âm.";
+    let (service, _injector) = create_test_service(canned, temp_dir.path());
+
+    // 1. Perform a dictation session in PushToTalk mode to generate history and audio cache
+    service
+        .set_activation_mode(voice_to_text_desktop::ActivationMode::PushToTalk)
+        .await
+        .expect("set ptt mode");
+
+    let t0 = Instant::now();
+    service
+        .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+        .await
+        .expect("start");
+    service
+        .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(500))
+        .await
+        .expect("release");
+
+    // 2. Query history and verify record
+    let history = service.get_transcription_history().await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].transcript_text, canned);
+    assert!(history[0].has_audio);
+
+    // 3. Verify base64 audio data retrieval
+    let audio_b64 = service
+        .get_audio_data(&history[0].id)
+        .await
+        .expect("audio data");
+    assert!(audio_b64.starts_with("data:audio/wav;base64,"));
+
+    // 4. Query cache stats
+    let cache_stats = service.get_cache_stats().await.expect("cache stats");
+    assert!(cache_stats.file_count >= 1);
+    assert!(cache_stats.bytes > 0);
+
+    // 5. Settings persistence (API Key, Hotkey, Activation Mode)
+    assert_eq!(service.get_api_key().await, None);
+    service
+        .save_api_key("gsk_test_key_12345".to_string())
+        .await
+        .expect("save key");
+    assert_eq!(
+        service.get_api_key().await.as_deref(),
+        Some("gsk_test_key_12345")
+    );
+
+    assert_eq!(service.get_hotkey().await, "ctrl+space");
+    service
+        .set_hotkey("alt+space".to_string())
+        .await
+        .expect("set hotkey");
+    assert_eq!(service.get_hotkey().await, "alt+space");
+
+    assert_eq!(
+        service.get_activation_mode().await,
+        voice_to_text_desktop::ActivationMode::PushToTalk
+    );
+    service
+        .set_activation_mode(voice_to_text_desktop::ActivationMode::Toggle)
+        .await
+        .expect("set mode");
+    assert_eq!(
+        service.get_activation_mode().await,
+        voice_to_text_desktop::ActivationMode::Toggle
+    );
+
+    // 6. Purge cache: audio file is deleted, text transcript is preserved
+    let purge_res = service.purge_cache().await.expect("purge");
+    assert_eq!(purge_res.files_removed, 1);
+
+    let cache_after = service.get_cache_stats().await.expect("cache after");
+    assert_eq!(cache_after.file_count, 0);
+    assert_eq!(cache_after.bytes, 0);
+
+    // Transcript text still exists in history, but has_audio is now false!
+    let history_after = service.get_transcription_history().await;
+    assert_eq!(history_after.len(), 1);
+    assert_eq!(history_after[0].transcript_text, canned);
+    assert!(!history_after[0].has_audio);
+
+    // 7. Delete history item
+    let deleted = service
+        .delete_history_item(&history_after[0].id)
+        .await
+        .expect("delete item");
+    assert!(deleted);
+    let history_final = service.get_transcription_history().await;
+    assert_eq!(history_final.len(), 0);
+}

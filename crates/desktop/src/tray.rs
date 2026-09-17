@@ -39,6 +39,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
             MENU_VIEW_HISTORY => {
                 info!("Tray menu: View History");
                 show_main_window(app);
+                let _ = tauri::Emitter::emit(app, "scroll-to-history", ());
             }
             MENU_QUIT => {
                 info!("Tray menu: Quit");

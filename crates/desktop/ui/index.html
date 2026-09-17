@@ -911,9 +911,9 @@
           <span>Cấu hình Dictation</span>
         </div>
         <div class="window-controls">
-          <div class="window-dot min"></div>
+          <div class="window-dot min" onclick="closeDashboard()" title="Ẩn vào khay hệ thống"></div>
           <div class="window-dot max"></div>
-          <div class="window-dot close"></div>
+          <div class="window-dot close" onclick="closeDashboard()" title="Ẩn vào khay hệ thống"></div>
         </div>
       </div>
 
@@ -922,10 +922,10 @@
         <div class="form-group">
           <label class="form-label">
             <span>Groq Cloud API Key</span>
-            <span class="tag tag-green">Đã kết nối</span>
+            <span class="tag tag-yellow" id="apiStatusBadge">Chưa kiểm tra</span>
           </label>
           <div class="input-wrapper">
-            <input type="password" id="apiKeyInput" class="text-input" value="gsk_99a8xZ71kP992qLmW204184kd991823a">
+            <input type="password" id="apiKeyInput" class="text-input" placeholder="Nhập Groq API Key (gsk_...)">
             <button class="input-btn-right" id="toggleKeyBtn" title="Hiện/Ẩn Key">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -933,22 +933,29 @@
               </svg>
             </button>
           </div>
-          <span class="form-hint">Mô hình STT: <code>whisper-large-v3-turbo</code> (Độ trễ trung bình ~240ms)</span>
+          <div style="display: flex; gap: 8px; margin-top: 8px; align-items: center;">
+            <button class="btn-tool" id="saveKeyBtn">
+              <span>Lưu Key</span>
+            </button>
+            <button class="btn-tool" id="testKeyBtn">
+              <span>Kiểm tra kết nối</span>
+            </button>
+            <span id="keySaveStatus" style="font-size: 11px; color: var(--text-secondary);"></span>
+          </div>
+          <span class="form-hint" style="margin-top: 6px;">Mô hình STT: <code>whisper-large-v3-turbo</code> (Độ trễ trung bình ~240ms)</span>
         </div>
 
         <!-- Hotkey configuration -->
         <div class="form-group">
           <label class="form-label">
             <span>Phím tắt kích hoạt toàn cục</span>
-            <span class="form-hint">Nhấp để gán lại</span>
+            <span class="form-hint" id="hotkeyHint">Nhấp để gán lại</span>
           </label>
-          <div class="hotkey-box">
-            <div style="display: flex; gap: 6px; align-items: center;">
-              <kbd>Ctrl</kbd>
-              <span style="color: var(--text-secondary); font-size: 11px;">+</span>
-              <kbd>Space</kbd>
+          <div class="hotkey-box" id="hotkeyBox">
+            <div id="hotkeyDisplay" style="display: flex; gap: 6px; align-items: center;">
+              <kbd id="hotkeyDisplayKbd">ctrl+space</kbd>
             </div>
-            <button class="btn-tool" style="border: none; background: transparent; padding: 2px 4px; font-size: 11px;">Đổi phím</button>
+            <button class="btn-tool" id="changeHotkeyBtn" style="border: none; background: transparent; padding: 2px 4px; font-size: 11px;">Đổi phím</button>
           </div>
         </div>
 
@@ -956,7 +963,8 @@
         <div class="form-group">
           <label class="form-label">Chế độ kích hoạt (Activation Mode)</label>
           <div class="segmented-control">
-            <button class="segment-btn active" id="modeToggle">Chạm bật/tắt</button>
+            <button class="segment-btn active" id="modeAuto">Tự động (Chạm/Giữ)</button>
+            <button class="segment-btn" id="modeToggle">Chạm bật/tắt</button>
             <button class="segment-btn" id="modePtt">Giữ để nói (PTT)</button>
           </div>
         </div>
@@ -965,7 +973,7 @@
         <div class="cache-card">
           <div class="cache-meta">
             <span class="cache-title">Audio Buffer Cache (24h)</span>
-            <span class="cache-size" id="cacheSizeText">14.8 MB</span>
+            <span class="cache-size" id="cacheSizeText">0.0 MB</span>
           </div>
           <p class="cache-desc">
             Audio buffer được giữ an toàn trong 24 giờ để hỗ trợ thử lại tức thì khi mất mạng. Văn bản phiên âm được lưu vĩnh viễn.
@@ -1456,47 +1464,354 @@
       setTimeout(() => item.remove(), 200);
     }
 
+    // --- Tauri IPC Integration ---
+    const tauriInvoke = async (cmd, args = {}) => {
+      if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
+        return await window.__TAURI__.core.invoke(cmd, args);
+      }
+      return null;
+    };
+
+    async function closeDashboard() {
+      try {
+        await tauriInvoke('hide_main_window');
+      } catch (err) {
+        console.warn('Failed to hide main window:', err);
+      }
+    }
+
     // Toggle password visibility
     const apiKeyInput = document.getElementById('apiKeyInput');
     const toggleKeyBtn = document.getElementById('toggleKeyBtn');
-    toggleKeyBtn.onclick = () => {
-      if (apiKeyInput.type === 'password') {
-        apiKeyInput.type = 'text';
-      } else {
-        apiKeyInput.type = 'password';
+    if (toggleKeyBtn && apiKeyInput) {
+      toggleKeyBtn.onclick = () => {
+        apiKeyInput.type = apiKeyInput.type === 'password' ? 'text' : 'password';
+      };
+    }
+
+    // Groq API Key management
+    const saveKeyBtn = document.getElementById('saveKeyBtn');
+    const testKeyBtn = document.getElementById('testKeyBtn');
+    const keySaveStatus = document.getElementById('keySaveStatus');
+    const apiStatusBadge = document.getElementById('apiStatusBadge');
+
+    function updateBadge(status, text) {
+      if (!apiStatusBadge) return;
+      apiStatusBadge.className = 'tag ' + (status === 'success' ? 'tag-green' : status === 'error' ? 'tag-red' : 'tag-yellow');
+      apiStatusBadge.innerText = text;
+    }
+
+    if (saveKeyBtn) {
+      saveKeyBtn.onclick = async () => {
+        const key = apiKeyInput.value.trim();
+        saveKeyBtn.disabled = true;
+        keySaveStatus.innerText = 'Đang lưu...';
+        try {
+          await tauriInvoke('save_api_key', { apiKey: key });
+          keySaveStatus.innerText = '✓ Đã lưu!';
+          keySaveStatus.style.color = 'var(--pastel-green-text)';
+          setTimeout(() => { keySaveStatus.innerText = ''; }, 2000);
+          testApiKey(key);
+        } catch (err) {
+          keySaveStatus.innerText = 'Lỗi: ' + err;
+          keySaveStatus.style.color = 'var(--pastel-red-text)';
+        } finally {
+          saveKeyBtn.disabled = false;
+        }
+      };
+    }
+
+    async function testApiKey(candidateKey = null) {
+      if (testKeyBtn) testKeyBtn.disabled = true;
+      updateBadge('pending', 'Đang kiểm tra...');
+      try {
+        const key = candidateKey !== null ? candidateKey : (apiKeyInput ? apiKeyInput.value.trim() : null);
+        const res = await tauriInvoke('test_groq_connection', { candidateKey: key });
+        if (res && res.is_valid) {
+          updateBadge('success', 'Đã kết nối');
+        } else {
+          updateBadge('error', res ? (res.status_message || 'Lỗi kết nối') : 'Chưa cấu hình');
+        }
+      } catch (err) {
+        updateBadge('error', 'Lỗi kết nối: ' + err);
+      } finally {
+        if (testKeyBtn) testKeyBtn.disabled = false;
       }
+    }
+
+    if (testKeyBtn) {
+      testKeyBtn.onclick = () => testApiKey();
+    }
+
+    // Hotkey configuration
+    const changeHotkeyBtn = document.getElementById('changeHotkeyBtn');
+    const hotkeyDisplayKbd = document.getElementById('hotkeyDisplayKbd');
+    const hotkeyHint = document.getElementById('hotkeyHint');
+
+    if (changeHotkeyBtn) {
+      changeHotkeyBtn.onclick = async () => {
+        const current = hotkeyDisplayKbd ? hotkeyDisplayKbd.innerText : 'ctrl+space';
+        const next = prompt('Nhập phím tắt toàn cục mới (ví dụ: ctrl+space, alt+space, ctrl+shift+space):', current);
+        if (next && next.trim() && next.trim() !== current) {
+          try {
+            await tauriInvoke('set_hotkey', { hotkey: next.trim() });
+            if (hotkeyDisplayKbd) hotkeyDisplayKbd.innerText = next.trim();
+            if (hotkeyHint) hotkeyHint.innerText = '✓ Đã gán phím mới';
+            setTimeout(() => { if (hotkeyHint) hotkeyHint.innerText = 'Nhấp để gán lại'; }, 2000);
+          } catch (err) {
+            alert('Không thể cập nhật phím tắt: ' + err);
+          }
+        }
+      };
+    }
+
+    // Activation Mode
+    const modeAuto = document.getElementById('modeAuto');
+    const modeToggle = document.getElementById('modeToggle');
+    const modePtt = document.getElementById('modePtt');
+
+    function setActiveModeBtn(mode) {
+      [modeAuto, modeToggle, modePtt].forEach(btn => btn && btn.classList.remove('active'));
+      if (mode === 'auto_hybrid' && modeAuto) modeAuto.classList.add('active');
+      else if (mode === 'toggle' && modeToggle) modeToggle.classList.add('active');
+      else if (mode === 'push_to_talk' && modePtt) modePtt.classList.add('active');
+    }
+
+    if (modeAuto) modeAuto.onclick = async () => {
+      setActiveModeBtn('auto_hybrid');
+      await tauriInvoke('set_activation_mode', { mode: 'auto_hybrid' });
+    };
+    if (modeToggle) modeToggle.onclick = async () => {
+      setActiveModeBtn('toggle');
+      await tauriInvoke('set_activation_mode', { mode: 'toggle' });
+    };
+    if (modePtt) modePtt.onclick = async () => {
+      setActiveModeBtn('push_to_talk');
+      await tauriInvoke('set_activation_mode', { mode: 'push_to_talk' });
     };
 
-    // Purge Cache Button
+    // Cache Stats & Purge
     const purgeBtn = document.getElementById('purgeCacheBtn');
     const cacheSizeText = document.getElementById('cacheSizeText');
-    purgeBtn.onclick = () => {
-      purgeBtn.innerHTML = `<span>Đang dọn dẹp...</span>`;
-      setTimeout(() => {
-        cacheSizeText.innerText = '0 KB';
-        cacheSizeText.style.color = 'var(--pastel-green-text)';
-        cacheSizeText.style.background = 'var(--pastel-green-bg)';
-        cacheSizeText.style.borderColor = 'var(--pastel-green-border)';
-        purgeBtn.innerHTML = `<span>✓ Đã dọn sạch bộ nhớ đệm!</span>`;
-        purgeBtn.style.borderColor = 'var(--pastel-green-border)';
-        purgeBtn.style.color = 'var(--pastel-green-text)';
-        setTimeout(() => {
-          purgeBtn.innerHTML = `
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-            </svg>
-            <span>Dọn dẹp cache tức thì</span>`;
-          purgeBtn.style.borderColor = '';
-          purgeBtn.style.color = '';
-        }, 2500);
-      }, 700);
-    };
 
-    // Global keyboard listener simulation (Ctrl + Space)
-    window.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.code === 'Space') {
-        e.preventDefault();
-        togglePillState();
+    async function loadCacheStats() {
+      try {
+        const stats = await tauriInvoke('get_cache_stats');
+        if (stats && cacheSizeText) {
+          cacheSizeText.innerText = stats.megabytes.toFixed(1) + ' MB';
+        }
+      } catch (err) {
+        console.warn('Failed to load cache stats:', err);
+      }
+    }
+
+    if (purgeBtn) {
+      purgeBtn.onclick = async () => {
+        purgeBtn.disabled = true;
+        const originalHtml = purgeBtn.innerHTML;
+        purgeBtn.innerHTML = `<span>Đang dọn dẹp...</span>`;
+        try {
+          const res = await tauriInvoke('purge_cache');
+          if (cacheSizeText) {
+            cacheSizeText.innerText = '0.0 MB';
+            cacheSizeText.style.color = 'var(--pastel-green-text)';
+            cacheSizeText.style.background = 'var(--pastel-green-bg)';
+            cacheSizeText.style.borderColor = 'var(--pastel-green-border)';
+          }
+          purgeBtn.innerHTML = `<span>✓ Đã dọn sạch (${res ? res.files_removed : 0} file)!</span>`;
+          purgeBtn.style.color = 'var(--pastel-green-text)';
+          purgeBtn.style.borderColor = 'var(--pastel-green-border)';
+          await loadHistory();
+        } catch (err) {
+          alert('Lỗi dọn dẹp cache: ' + err);
+        } finally {
+          setTimeout(() => {
+            purgeBtn.innerHTML = originalHtml;
+            purgeBtn.style.color = '';
+            purgeBtn.style.borderColor = '';
+            purgeBtn.disabled = false;
+          }, 2500);
+        }
+      };
+    }
+
+    // Transcription History List
+    let currentAudio = null;
+
+    async function playAudioItem(btn, id) {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+        document.querySelectorAll('.audio-player-mini').forEach(p => p.classList.remove('audio-playing'));
+      }
+
+      const container = btn.closest('.audio-player-mini');
+      try {
+        const base64Data = await tauriInvoke('get_audio_data', { id });
+        if (!base64Data) {
+          alert('Audio file không khả dụng hoặc đã hết hạn 24h.');
+          return;
+        }
+        const audio = new Audio(base64Data);
+        currentAudio = audio;
+        container.classList.add('audio-playing');
+        audio.onended = () => {
+          container.classList.remove('audio-playing');
+          currentAudio = null;
+        };
+        audio.onerror = () => {
+          container.classList.remove('audio-playing');
+          currentAudio = null;
+          alert('Không thể phát file audio này.');
+        };
+        await audio.play();
+      } catch (err) {
+        alert('Lỗi nạp audio: ' + err);
+      }
+    }
+
+    function copyText(btn, text) {
+      navigator.clipboard?.writeText(text);
+      const originalHtml = btn.innerHTML;
+      btn.innerHTML = `<span>✓ Đã chép!</span>`;
+      btn.style.color = 'var(--pastel-green-text)';
+      setTimeout(() => {
+        btn.innerHTML = originalHtml;
+        btn.style.color = '';
+      }, 1500);
+    }
+
+    async function deleteHistoryItemAction(btn, id) {
+      if (!confirm('Bạn có chắc chắn muốn xóa bản ghi này khỏi lịch sử?')) return;
+      try {
+        await tauriInvoke('delete_history_item', { id });
+        const item = btn.closest('.history-item');
+        if (item) {
+          item.style.opacity = '0';
+          item.style.transform = 'scale(0.98)';
+          setTimeout(() => item.remove(), 200);
+        }
+        loadCacheStats();
+      } catch (err) {
+        alert('Lỗi khi xóa bản ghi: ' + err);
+      }
+    }
+
+    async function loadHistory() {
+      const historyList = document.getElementById('historyList');
+      if (!historyList) return;
+
+      try {
+        const records = await tauriInvoke('get_transcription_history');
+        if (!records || records.length === 0) {
+          historyList.innerHTML = `
+            <div style="padding: 24px; text-align: center; color: var(--text-secondary); font-size: 13px;">
+              Chưa có phiên đọc nào. Bấm <code>Ctrl + Space</code> để bắt đầu đọc!
+            </div>`;
+          return;
+        }
+
+        historyList.innerHTML = '';
+        records.forEach(item => {
+          const article = document.createElement('article');
+          article.className = 'history-item';
+          
+          const durSec = Math.max(0, Math.round(item.duration_sec || 0));
+          const durDisplay = `${Math.floor(durSec / 60)}:${(durSec % 60).toString().padStart(2, '0')}`;
+          
+          const audioPlayerHtml = item.has_audio ? `
+            <div class="audio-player-mini">
+              <button class="btn-play" title="Nghe lại bản thu buffer" onclick="playAudioItem(this, '${item.id}')">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+              </button>
+              <div class="mini-waveform">
+                <div class="wave-bar-mini"></div>
+                <div class="wave-bar-mini"></div>
+                <div class="wave-bar-mini"></div>
+                <div class="wave-bar-mini"></div>
+                <div class="wave-bar-mini"></div>
+              </div>
+              <span style="font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono);">${durDisplay}</span>
+            </div>
+          ` : `
+            <div style="font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; gap: 4px;">
+              <span>(Audio đã dọn sạch / hết hạn 24h)</span>
+            </div>
+          `;
+
+          const escapedText = item.transcript_text.replace(/"/g, '&quot;').replace(/'/g, "\\'");
+          article.innerHTML = `
+            <div class="history-top">
+              <div class="history-time">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>${item.timestamp_formatted || item.timestamp}</span>
+              </div>
+              <div class="history-meta-tags">
+                <span class="tag tag-green">${item.duration_sec.toFixed(1)}s</span>
+                ${item.audio_size_kb ? `<span class="tag tag-yellow">${item.audio_size_kb} KB</span>` : ''}
+                <span class="tag tag-blue">Groq Whisper</span>
+              </div>
+            </div>
+            <p class="history-text">"${item.transcript_text}"</p>
+            <div class="history-actions">
+              ${audioPlayerHtml}
+              <div style="display: flex; gap: 6px;">
+                <button class="btn-tool" onclick="copyText(this, '${escapedText}')">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span>Sao chép</span>
+                </button>
+                <button class="btn-tool danger" onclick="deleteHistoryItemAction(this, '${item.id}')" title="Xoá bản ghi">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          `;
+          historyList.appendChild(article);
+        });
+      } catch (err) {
+        console.warn('Failed to load history:', err);
+      }
+    }
+
+    // Initial Dashboard Loader
+    window.addEventListener('DOMContentLoaded', async () => {
+      try {
+        // Load API Key
+        const apiKey = await tauriInvoke('get_api_key');
+        if (apiKey && apiKeyInput) {
+          apiKeyInput.value = apiKey;
+          testApiKey(apiKey);
+        } else {
+          updateBadge('pending', 'Chưa có Key');
+        }
+
+        // Load Hotkey
+        const hotkey = await tauriInvoke('get_hotkey');
+        if (hotkey && hotkeyDisplayKbd) {
+          hotkeyDisplayKbd.innerText = hotkey;
+        }
+
+        // Load Activation Mode
+        const mode = await tauriInvoke('get_activation_mode');
+        if (mode) {
+          setActiveModeBtn(mode);
+        }
+
+        // Load Cache stats & History
+        await loadCacheStats();
+        await loadHistory();
+      } catch (err) {
+        console.warn('Tauri initialization:', err);
       }
     });
   </script>

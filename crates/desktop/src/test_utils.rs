@@ -30,6 +30,7 @@ pub fn create_test_service_with_recognizer(
         .expect("engine")
         .with_injector(injector.clone());
 
-    let service = DesktopService::new(Arc::new(Mutex::new(engine)));
+    let settings_file = cache_dir.join("settings.json");
+    let service = DesktopService::with_settings_path(Arc::new(Mutex::new(engine)), settings_file);
     (service, injector)
 }

@@ -1,12 +1,24 @@
 pub mod activation;
+pub mod commands;
 pub mod service;
+pub mod settings;
 pub mod test_utils;
 pub mod tray;
 
 pub use activation::{
-    ActivationAction, ActivationState, ActivationStateMachine, ShortcutEvent, DEFAULT_TAP_THRESHOLD,
+    ActivationAction, ActivationMode, ActivationState, ActivationStateMachine, ShortcutEvent,
+    DEFAULT_TAP_THRESHOLD,
 };
-pub use service::{DesktopService, DictationState};
+pub use commands::{
+    delete_history_item, get_activation_mode, get_api_key, get_audio_data, get_cache_stats,
+    get_hotkey, get_transcription_history, hide_indicator_window, hide_main_window, purge_cache,
+    retry_last_dictation, save_api_key, set_activation_mode, set_hotkey, test_groq_connection,
+};
+pub use service::{
+    CacheStatsDto, ConnectionTestResult, DesktopService, DictationState, HistoryItemDto,
+    PurgeStatsDto,
+};
+pub use settings::{DesktopSettings, SettingsStore};
 pub use tray::{setup_tray, show_main_window};
 
 use std::sync::Arc;
@@ -20,29 +32,33 @@ use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::injector::DesktopClipboardInjector;
 use voice_to_text_core::recognizer::{GroqConfig, GroqWhisperAdapter};
 
-pub mod commands;
-
-pub use commands::{hide_indicator_window, retry_last_dictation};
-
 pub fn build_production_engine() -> Result<DictationEngine, Box<dyn std::error::Error>> {
+    let settings_file = std::env::temp_dir()
+        .join("voice_to_text_buffer")
+        .join("settings.json");
+    let settings_store = SettingsStore::new(&settings_file);
+
     let audio_source = Box::new(CpalAudioSource::new());
-    let recognizer: Arc<dyn voice_to_text_core::recognizer::SpeechRecognizer> =
-        match std::env::var("GROQ_API_KEY") {
-            Ok(key) if !key.trim().is_empty() => {
-                info!("Groq API key found in environment; using GroqWhisperAdapter");
-                Arc::new(GroqWhisperAdapter::new(GroqConfig::new(key)))
-            }
-            _ => {
-                tracing::warn!(
-                    "GROQ_API_KEY not found in environment; using placeholder FakeSpeechRecognizer"
-                );
-                Arc::new(
-                    voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
-                        "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt.",
-                    ),
-                )
-            }
-        };
+    let api_key = settings_store
+        .get()
+        .groq_api_key
+        .clone()
+        .or_else(|| std::env::var("GROQ_API_KEY").ok());
+
+    let recognizer: Arc<dyn voice_to_text_core::recognizer::SpeechRecognizer> = match api_key {
+        Some(key) if !key.trim().is_empty() => {
+            info!("Groq API key found in configuration; using GroqWhisperAdapter");
+            Arc::new(GroqWhisperAdapter::new(GroqConfig::new(key)))
+        }
+        _ => {
+            tracing::warn!("GROQ_API_KEY not found; using placeholder FakeSpeechRecognizer");
+            Arc::new(
+                voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
+                    "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt.",
+                ),
+            )
+        }
+    };
     let injector = Arc::new(DesktopClipboardInjector::new()?);
 
     let engine = DictationEngine::new(audio_source, recognizer).with_injector(injector);
@@ -53,8 +69,16 @@ pub fn run() {
     tracing_subscriber::fmt::init();
     info!("Starting Voice-to-Text Desktop Daemon...");
 
+    let settings_file = std::env::temp_dir()
+        .join("voice_to_text_buffer")
+        .join("settings.json");
+    let settings_store = SettingsStore::new(settings_file);
+
     let engine = build_production_engine().expect("Failed to initialize dictation engine");
-    let service = Arc::new(DesktopService::new(Arc::new(Mutex::new(engine))));
+    let service = Arc::new(DesktopService::with_settings_store(
+        Arc::new(Mutex::new(engine)),
+        settings_store,
+    ));
 
     // Sequential asynchronous FIFO queue for global shortcut events
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<ShortcutEvent>(64);
@@ -73,8 +97,21 @@ pub fn run() {
     tauri::Builder::default()
         .manage(service)
         .invoke_handler(tauri::generate_handler![
+            get_api_key,
+            save_api_key,
+            test_groq_connection,
+            get_hotkey,
+            set_hotkey,
+            get_activation_mode,
+            set_activation_mode,
+            get_cache_stats,
+            purge_cache,
+            get_transcription_history,
+            get_audio_data,
+            delete_history_item,
+            hide_main_window,
+            hide_indicator_window,
             retry_last_dictation,
-            hide_indicator_window
         ])
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -99,10 +136,13 @@ pub fn run() {
         .setup(move |app| {
             setup_tray(app.handle())?;
 
-            // Register global hotkey: Ctrl+Space
-            let shortcut: Shortcut = "ctrl+space".parse().expect("Valid shortcut syntax");
+            // Register global hotkey from settings
+            let hotkey_str = tauri::async_runtime::block_on(service_for_setup.get_hotkey());
+            let shortcut: Shortcut = hotkey_str
+                .parse()
+                .unwrap_or_else(|_| "ctrl+space".parse().expect("Valid fallback shortcut"));
             app.global_shortcut().register(shortcut)?;
-            info!("Registered global shortcut: Ctrl + Space");
+            info!("Registered global shortcut: {hotkey_str}");
 
             // Attach state listener to emit events and control floating indicator window visibility
             let app_handle = app.handle().clone();
