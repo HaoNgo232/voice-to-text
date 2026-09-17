@@ -105,7 +105,7 @@ impl GroqWhisperAdapter {
             return Err(RecognizerError::ApiKeyMissing);
         }
 
-        // Fast-path for automated testing without live network
+        #[cfg(test)]
         if trimmed == "mock_valid_key" || trimmed == "test_valid_key" {
             return Ok(true);
         }

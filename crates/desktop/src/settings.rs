@@ -33,7 +33,29 @@ pub struct SettingsStore {
     settings: DesktopSettings,
 }
 
+/// Returns the canonical secure configuration file path for the desktop application.
+/// Uses standard user config directory (~/.config/voice-to-text/settings.json or %APPDATA%/voice-to-text/settings.json).
+pub fn default_settings_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+
+    #[cfg(not(target_os = "windows"))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(std::env::temp_dir);
+
+    base.join("voice-to-text").join("settings.json")
+}
+
 impl SettingsStore {
+    /// Creates or loads a SettingsStore from the default application configuration path.
+    pub fn default_store() -> Self {
+        Self::new(default_settings_path())
+    }
+
     /// Creates or loads a SettingsStore from the given file path.
     pub fn new(settings_file: impl Into<PathBuf>) -> Self {
         let settings_file = settings_file.into();
@@ -80,6 +102,11 @@ impl SettingsStore {
         let json = serde_json::to_string_pretty(&self.settings)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
         fs::write(&self.settings_file, json)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.settings_file, fs::Permissions::from_mode(0o600));
+        }
         info!("Saved desktop settings to {:?}", self.settings_file);
         Ok(())
     }

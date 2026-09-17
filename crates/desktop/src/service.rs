@@ -124,10 +124,7 @@ pub struct DesktopService {
 impl DesktopService {
     /// Creates a new `DesktopService` wrapping a `DictationEngine`.
     pub fn new(engine: Arc<Mutex<DictationEngine>>) -> Self {
-        let settings_file = std::env::temp_dir()
-            .join("voice_to_text_buffer")
-            .join("settings.json");
-        Self::with_settings_store(engine, SettingsStore::new(settings_file))
+        Self::with_settings_store(engine, SettingsStore::default_store())
     }
 
     /// Creates a new `DesktopService` with an explicit settings store path.
@@ -160,10 +157,7 @@ impl DesktopService {
         engine: Arc<Mutex<DictationEngine>>,
         tap_threshold: std::time::Duration,
     ) -> Self {
-        let settings_file = std::env::temp_dir()
-            .join("voice_to_text_buffer")
-            .join("settings.json");
-        let settings_store = SettingsStore::new(settings_file);
+        let settings_store = SettingsStore::default_store();
         let mode = settings_store.get().activation_mode;
         let mut sm = ActivationStateMachine::new(tap_threshold);
         sm.set_mode(mode);

@@ -33,10 +33,7 @@ use voice_to_text_core::injector::DesktopClipboardInjector;
 use voice_to_text_core::recognizer::{GroqConfig, GroqWhisperAdapter};
 
 pub fn build_production_engine() -> Result<DictationEngine, Box<dyn std::error::Error>> {
-    let settings_file = std::env::temp_dir()
-        .join("voice_to_text_buffer")
-        .join("settings.json");
-    let settings_store = SettingsStore::new(&settings_file);
+    let settings_store = SettingsStore::default_store();
 
     let audio_source = Box::new(CpalAudioSource::new());
     let api_key = settings_store
@@ -69,10 +66,7 @@ pub fn run() {
     tracing_subscriber::fmt::init();
     info!("Starting Voice-to-Text Desktop Daemon...");
 
-    let settings_file = std::env::temp_dir()
-        .join("voice_to_text_buffer")
-        .join("settings.json");
-    let settings_store = SettingsStore::new(settings_file);
+    let settings_store = SettingsStore::default_store();
 
     let engine = build_production_engine().expect("Failed to initialize dictation engine");
     let service = Arc::new(DesktopService::with_settings_store(

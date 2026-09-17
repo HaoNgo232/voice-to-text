@@ -953,10 +953,20 @@
           </label>
           <div class="hotkey-box" id="hotkeyBox">
             <div id="hotkeyDisplay" style="display: flex; gap: 6px; align-items: center;">
-              <kbd id="hotkeyDisplayKbd">ctrl+space</kbd>
+              <span id="hotkeyKbdsContainer" style="display: flex; gap: 6px; align-items: center;">
+                <kbd>Ctrl</kbd>
+                <span style="color: var(--text-secondary); font-size: 11px;">+</span>
+                <kbd>Space</kbd>
+              </span>
             </div>
             <button class="btn-tool" id="changeHotkeyBtn" style="border: none; background: transparent; padding: 2px 4px; font-size: 11px;">Đổi phím</button>
           </div>
+          <div id="hotkeyEditForm" style="display: none; margin-top: 8px; gap: 8px; align-items: center;">
+            <input type="text" id="hotkeyInput" class="text-input" value="ctrl+space" style="width: 160px; font-family: var(--font-mono); font-size: 12px; padding: 4px 8px;">
+            <button class="btn-tool" id="applyHotkeyBtn">Áp dụng</button>
+            <button class="btn-tool" id="cancelHotkeyBtn" style="color: var(--text-secondary);">Hủy</button>
+          </div>
+          <span id="hotkeyErrorMsg" style="display: none; color: var(--pastel-red-text); font-size: 11px; margin-top: 4px;"></span>
         </div>
 
         <!-- Activation Mode -->
@@ -1215,11 +1225,10 @@
   <nav class="sim-dock">
     <span class="sim-label">Kiểm thử Pill:</span>
     <button class="sim-btn active" id="btnSimReady" onclick="setPillState('ready')">Ready</button>
-    <button class="sim-btn" id="btnSimRec" onclick="setPillState('recording')">● Recording</button>
+    <button class="sim-btn" id="btnSimRec" onclick="setPillState('recording')">Recording</button>
     <button class="sim-btn" id="btnSimTrans" onclick="setPillState('transcribing')">Transcribing</button>
-    <button class="sim-btn" id="btnSimSuccess" onclick="setPillState('success')">✓ Success</button>
-    <span class="sim-divider"></span>
-    <button class="sim-btn danger-action" id="btnSimError" onclick="triggerSimError()">⚠ Kích hoạt Retry Toast</button>
+    <button class="sim-btn" id="btnSimSuccess" onclick="setPillState('success')">Success</button>
+    <button class="sim-btn danger-action" id="btnSimError" onclick="triggerSimError()">Kích hoạt Retry Toast</button>
   </nav>
 
   <script>
@@ -1447,9 +1456,10 @@
     }
 
     function copyText(btn, text) {
-      navigator.clipboard?.writeText(text);
+      const textToCopy = text !== undefined ? text : (btn.dataset.copyText || '');
+      navigator.clipboard?.writeText(textToCopy);
       const originalHtml = btn.innerHTML;
-      btn.innerHTML = `<span>✓ Đã chép!</span>`;
+      btn.innerHTML = `<span>Đã chép!</span>`;
       btn.style.color = 'var(--pastel-green-text)';
       setTimeout(() => {
         btn.innerHTML = originalHtml;
@@ -1489,6 +1499,17 @@
       };
     }
 
+    // Helper to safely escape HTML to prevent XSS
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
     // Groq API Key management
     const saveKeyBtn = document.getElementById('saveKeyBtn');
     const testKeyBtn = document.getElementById('testKeyBtn');
@@ -1508,7 +1529,7 @@
         keySaveStatus.innerText = 'Đang lưu...';
         try {
           await tauriInvoke('save_api_key', { apiKey: key });
-          keySaveStatus.innerText = '✓ Đã lưu!';
+          keySaveStatus.innerText = 'Đã lưu cấu hình';
           keySaveStatus.style.color = 'var(--pastel-green-text)';
           setTimeout(() => { keySaveStatus.innerText = ''; }, 2000);
           testApiKey(key);
@@ -1527,10 +1548,10 @@
       try {
         const key = candidateKey !== null ? candidateKey : (apiKeyInput ? apiKeyInput.value.trim() : null);
         const res = await tauriInvoke('test_groq_connection', { candidateKey: key });
-        if (res && res.is_valid) {
+        if (res && res.success) {
           updateBadge('success', 'Đã kết nối');
         } else {
-          updateBadge('error', res ? (res.status_message || 'Lỗi kết nối') : 'Chưa cấu hình');
+          updateBadge('error', res ? (res.message || 'Lỗi kết nối') : 'Chưa cấu hình');
         }
       } catch (err) {
         updateBadge('error', 'Lỗi kết nối: ' + err);
@@ -1543,24 +1564,67 @@
       testKeyBtn.onclick = () => testApiKey();
     }
 
-    // Hotkey configuration
+    // Hotkey configuration (Inline form without prompt/alert)
     const changeHotkeyBtn = document.getElementById('changeHotkeyBtn');
-    const hotkeyDisplayKbd = document.getElementById('hotkeyDisplayKbd');
+    const hotkeyEditForm = document.getElementById('hotkeyEditForm');
+    const hotkeyInput = document.getElementById('hotkeyInput');
+    const applyHotkeyBtn = document.getElementById('applyHotkeyBtn');
+    const cancelHotkeyBtn = document.getElementById('cancelHotkeyBtn');
+    const hotkeyErrorMsg = document.getElementById('hotkeyErrorMsg');
+    const hotkeyKbdsContainer = document.getElementById('hotkeyKbdsContainer');
     const hotkeyHint = document.getElementById('hotkeyHint');
 
+    function renderHotkeyKbds(shortcutStr) {
+      if (!hotkeyKbdsContainer) return;
+      const parts = shortcutStr.split('+').map(p => p.trim()).filter(Boolean);
+      hotkeyKbdsContainer.innerHTML = parts.map(p => {
+        const keyName = p.length <= 4 ? p.toUpperCase() : (p.charAt(0).toUpperCase() + p.slice(1).toLowerCase());
+        return `<kbd>${escapeHtml(keyName)}</kbd>`;
+      }).join('<span style="color: var(--text-secondary); font-size: 11px;">+</span>');
+    }
+
     if (changeHotkeyBtn) {
-      changeHotkeyBtn.onclick = async () => {
-        const current = hotkeyDisplayKbd ? hotkeyDisplayKbd.innerText : 'ctrl+space';
-        const next = prompt('Nhập phím tắt toàn cục mới (ví dụ: ctrl+space, alt+space, ctrl+shift+space):', current);
-        if (next && next.trim() && next.trim() !== current) {
-          try {
-            await tauriInvoke('set_hotkey', { hotkey: next.trim() });
-            if (hotkeyDisplayKbd) hotkeyDisplayKbd.innerText = next.trim();
-            if (hotkeyHint) hotkeyHint.innerText = '✓ Đã gán phím mới';
-            setTimeout(() => { if (hotkeyHint) hotkeyHint.innerText = 'Nhấp để gán lại'; }, 2000);
-          } catch (err) {
-            alert('Không thể cập nhật phím tắt: ' + err);
+      changeHotkeyBtn.onclick = () => {
+        if (hotkeyEditForm) hotkeyEditForm.style.display = 'flex';
+        if (changeHotkeyBtn) changeHotkeyBtn.style.display = 'none';
+        if (hotkeyErrorMsg) hotkeyErrorMsg.style.display = 'none';
+        if (hotkeyInput) {
+          hotkeyInput.focus();
+          hotkeyInput.select();
+        }
+      };
+    }
+
+    if (cancelHotkeyBtn) {
+      cancelHotkeyBtn.onclick = () => {
+        if (hotkeyEditForm) hotkeyEditForm.style.display = 'none';
+        if (changeHotkeyBtn) changeHotkeyBtn.style.display = '';
+        if (hotkeyErrorMsg) hotkeyErrorMsg.style.display = 'none';
+      };
+    }
+
+    if (applyHotkeyBtn) {
+      applyHotkeyBtn.onclick = async () => {
+        const next = hotkeyInput.value.trim();
+        if (!next) return;
+        applyHotkeyBtn.disabled = true;
+        try {
+          await tauriInvoke('set_hotkey', { hotkey: next });
+          renderHotkeyKbds(next);
+          if (hotkeyEditForm) hotkeyEditForm.style.display = 'none';
+          if (changeHotkeyBtn) changeHotkeyBtn.style.display = '';
+          if (hotkeyErrorMsg) hotkeyErrorMsg.style.display = 'none';
+          if (hotkeyHint) {
+            hotkeyHint.innerText = 'Đã gán phím mới';
+            setTimeout(() => { hotkeyHint.innerText = 'Nhấp để gán lại'; }, 2000);
           }
+        } catch (err) {
+          if (hotkeyErrorMsg) {
+            hotkeyErrorMsg.innerText = 'Lỗi: ' + err;
+            hotkeyErrorMsg.style.display = 'block';
+          }
+        } finally {
+          applyHotkeyBtn.disabled = false;
         }
       };
     }
@@ -1618,7 +1682,7 @@
             cacheSizeText.style.background = 'var(--pastel-green-bg)';
             cacheSizeText.style.borderColor = 'var(--pastel-green-border)';
           }
-          purgeBtn.innerHTML = `<span>✓ Đã dọn sạch (${res ? res.files_removed : 0} file)!</span>`;
+          purgeBtn.innerHTML = `<span>Đã dọn sạch (${res ? res.files_removed : 0} file)</span>`;
           purgeBtn.style.color = 'var(--pastel-green-text)';
           purgeBtn.style.borderColor = 'var(--pastel-green-border)';
           await loadHistory();
@@ -1671,9 +1735,10 @@
     }
 
     function copyText(btn, text) {
-      navigator.clipboard?.writeText(text);
+      const textToCopy = text !== undefined ? text : (btn.dataset.copyText || '');
+      navigator.clipboard?.writeText(textToCopy);
       const originalHtml = btn.innerHTML;
-      btn.innerHTML = `<span>✓ Đã chép!</span>`;
+      btn.innerHTML = `<span>Đã chép!</span>`;
       btn.style.color = 'var(--pastel-green-text)';
       setTimeout(() => {
         btn.innerHTML = originalHtml;
@@ -1719,9 +1784,12 @@
           const durSec = Math.max(0, Math.round(item.duration_sec || 0));
           const durDisplay = `${Math.floor(durSec / 60)}:${(durSec % 60).toString().padStart(2, '0')}`;
           
+          const sizeKb = item.audio_size_bytes ? Math.round(item.audio_size_bytes / 1024) : null;
+          const sizeTagHtml = sizeKb !== null ? `<span class="tag tag-yellow">${sizeKb} KB</span>` : '';
+
           const audioPlayerHtml = item.has_audio ? `
             <div class="audio-player-mini">
-              <button class="btn-play" title="Nghe lại bản thu buffer" onclick="playAudioItem(this, '${item.id}')">
+              <button class="btn-play" title="Nghe lại bản thu buffer" onclick="playAudioItem(this, '${escapeHtml(item.id)}')">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
                   <polygon points="5 3 19 12 5 21 5 3"></polygon>
                 </svg>
@@ -1741,7 +1809,10 @@
             </div>
           `;
 
-          const escapedText = item.transcript_text.replace(/"/g, '&quot;').replace(/'/g, "\\'");
+          const escapedId = escapeHtml(item.id);
+          const escapedTimestamp = escapeHtml(item.timestamp_formatted || item.timestamp);
+          const escapedTranscript = escapeHtml(item.transcript_text);
+
           article.innerHTML = `
             <div class="history-top">
               <div class="history-time">
@@ -1749,26 +1820,26 @@
                   <circle cx="12" cy="12" r="10"></circle>
                   <polyline points="12 6 12 12 16 14"></polyline>
                 </svg>
-                <span>${item.timestamp_formatted || item.timestamp}</span>
+                <span>${escapedTimestamp}</span>
               </div>
               <div class="history-meta-tags">
                 <span class="tag tag-green">${item.duration_sec.toFixed(1)}s</span>
-                ${item.audio_size_kb ? `<span class="tag tag-yellow">${item.audio_size_kb} KB</span>` : ''}
+                ${sizeTagHtml}
                 <span class="tag tag-blue">Groq Whisper</span>
               </div>
             </div>
-            <p class="history-text">"${item.transcript_text}"</p>
+            <p class="history-text">"${escapedTranscript}"</p>
             <div class="history-actions">
               ${audioPlayerHtml}
               <div style="display: flex; gap: 6px;">
-                <button class="btn-tool" onclick="copyText(this, '${escapedText}')">
+                <button class="btn-tool" id="copyBtn_${escapedId}">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                   </svg>
                   <span>Sao chép</span>
                 </button>
-                <button class="btn-tool danger" onclick="deleteHistoryItemAction(this, '${item.id}')" title="Xoá bản ghi">
+                <button class="btn-tool danger" onclick="deleteHistoryItemAction(this, '${escapedId}')" title="Xoá bản ghi">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
                   </svg>
@@ -1777,6 +1848,11 @@
             </div>
           `;
           historyList.appendChild(article);
+
+          const copyBtn = article.querySelector(`#copyBtn_${escapedId}`);
+          if (copyBtn) {
+            copyBtn.onclick = () => copyText(copyBtn, item.transcript_text);
+          }
         });
       } catch (err) {
         console.warn('Failed to load history:', err);
@@ -1797,8 +1873,9 @@
 
         // Load Hotkey
         const hotkey = await tauriInvoke('get_hotkey');
-        if (hotkey && hotkeyDisplayKbd) {
-          hotkeyDisplayKbd.innerText = hotkey;
+        if (hotkey) {
+          renderHotkeyKbds(hotkey);
+          if (hotkeyInput) hotkeyInput.value = hotkey;
         }
 
         // Load Activation Mode
@@ -1810,6 +1887,14 @@
         // Load Cache stats & History
         await loadCacheStats();
         await loadHistory();
+
+        // Listen for tray navigation events
+        if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+          window.__TAURI__.event.listen('scroll-to-history', () => {
+            const historyEl = document.getElementById('historyList');
+            if (historyEl) historyEl.scrollIntoView({ behavior: 'smooth' });
+          });
+        }
       } catch (err) {
         console.warn('Tauri initialization:', err);
       }
