@@ -47,6 +47,8 @@ impl AndroidAudioSource {
     }
 
     /// Appends a raw PCM 16-bit signed chunk (little endian).
+    #[allow(unknown_lints)]
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_pcm_bytes(&self, bytes: &[u8]) {
         if self.is_recording.load(Ordering::SeqCst) {
             let chunk: Vec<i16> = bytes

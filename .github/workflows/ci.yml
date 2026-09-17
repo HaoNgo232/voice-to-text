@@ -47,8 +47,25 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
           
           LLVM_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "$LLVM_BIN" >> $GITHUB_PATH
+
+          echo "CC_aarch64_linux_android=$LLVM_BIN/aarch64-linux-android35-clang" >> $GITHUB_ENV
+          echo "CXX_aarch64_linux_android=$LLVM_BIN/aarch64-linux-android35-clang++" >> $GITHUB_ENV
+          echo "AR_aarch64_linux_android=$LLVM_BIN/llvm-ar" >> $GITHUB_ENV
+          echo "CC_x86_64_linux_android=$LLVM_BIN/x86_64-linux-android35-clang" >> $GITHUB_ENV
+          echo "CXX_x86_64_linux_android=$LLVM_BIN/x86_64-linux-android35-clang++" >> $GITHUB_ENV
+          echo "AR_x86_64_linux_android=$LLVM_BIN/llvm-ar" >> $GITHUB_ENV
+
           mkdir -p .cargo
           cat << EOF > .cargo/config.toml
+          [env]
+          CC_aarch64_linux_android = "$LLVM_BIN/aarch64-linux-android35-clang"
+          CXX_aarch64_linux_android = "$LLVM_BIN/aarch64-linux-android35-clang++"
+          AR_aarch64_linux_android = "$LLVM_BIN/llvm-ar"
+          CC_x86_64_linux_android = "$LLVM_BIN/x86_64-linux-android35-clang"
+          CXX_x86_64_linux_android = "$LLVM_BIN/x86_64-linux-android35-clang++"
+          AR_x86_64_linux_android = "$LLVM_BIN/llvm-ar"
+
           [target.aarch64-linux-android]
           ar = "$LLVM_BIN/llvm-ar"
           linker = "$LLVM_BIN/aarch64-linux-android35-clang"
