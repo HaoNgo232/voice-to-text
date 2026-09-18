@@ -191,3 +191,58 @@ jobs:
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
           if-no-files-found: warn
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android, build-linux]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Android Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: voice-to-text-android-release
+          path: release-assets/android
+
+      - name: Download Linux Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: voice-to-text-linux-desktop
+          path: release-assets/linux
+
+      - name: Prepare Release Assets
+        run: |
+          mkdir -p dist
+          cp release-assets/android/app-release.apk dist/voice-to-text.apk || true
+          cp release-assets/linux/voice-to-text-desktop dist/voice-to-text-desktop || true
+          cp release-assets/linux/*.deb dist/ || true
+          cp release-assets/linux/*.AppImage dist/ || true
+          ls -lh dist/
+
+      - name: Publish or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Voice to Text - Latest Release' }}
+          body: |
+            ## 🚀 Voice-to-Text Release
+            
+            Tự động biên dịch và ký số từ commit `${{ github.sha }}` trên nhánh `${{ github.ref_name }}`.
+            
+            ### 📱 Android Voice IME
+            - **`voice-to-text.apk`**: Bộ cài đặt bàn phím giọng nói tiếng Việt cho Android (đã ký số chuẩn APK Signature Scheme v2 & v3, cờ release non-debuggable giúp chạy trơn tru kể cả trên các ứng dụng ngân hàng và tài chính).
+            
+            ### 💻 Linux Desktop
+            - **`*.AppImage`**: Bản chạy trực tiếp không cần cài đặt (portable).
+            - **`*.deb`**: Gói cài đặt cho Debian / Ubuntu / Linux Mint.
+            - **`voice-to-text-desktop`**: Standalone binary độc lập.
+          draft: false
+          prerelease: false
+          files: dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
