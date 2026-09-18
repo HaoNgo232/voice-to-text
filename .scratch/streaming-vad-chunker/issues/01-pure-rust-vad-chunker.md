@@ -1,6 +1,6 @@
 # 01: Pure-Rust VAD Chunker with Zero-Overlap & Energy-Trough Splitter
 
-Status: ready-for-agent
+Status: resolved
 
 **What to build:**
 A continuous audio stream processor in `crates/core/src/audio/` that analyzes incoming 16kHz mono audio frames, detects natural silence pauses ($\ge 350\text{ms}$), slices chunks strictly at the midpoint of silence valleys with **0ms overlap**, and provides an energy-trough fallback splitter for unbroken speech > 24 seconds.
@@ -14,7 +14,7 @@ A continuous audio stream processor in `crates/core/src/audio/` that analyzes in
 
 **Blocked by:** None
 
-- [ ] Implement `VadChunker` with streaming frame intake and adaptive silence detection.
-- [ ] Implement silence valley midpoint slicing with 0ms overlap.
-- [ ] Implement energy-trough fallback splitter with 20ms cosine crossfade.
-- [ ] Unit tests asserting that sliced boundaries have energy $\le -40\text{dBFS}$ and that continuous speech is sliced gracefully without clicks.
+- [x] Implement `VadChunker` with streaming frame intake and adaptive silence detection.
+- [x] Implement silence valley midpoint slicing with 0ms overlap.
+- [x] Implement energy-trough fallback splitter with 20ms cosine crossfade.
+- [x] Unit tests asserting that sliced boundaries have energy $\le -40\text{dBFS}$ and that continuous speech is sliced gracefully without clicks.
