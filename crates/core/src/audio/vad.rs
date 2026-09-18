@@ -15,8 +15,10 @@ pub struct VadConfig {
     pub hard_split_duration_sec: f32,
     /// Start of search window for energy-trough fallback (default: 18.0s).
     pub trough_search_start_sec: f32,
-    /// Silence pause duration required to trigger a valley cut (default: 0.35s = 350ms).
+    /// Silence pause duration required to trigger a valley cut on speech resumption (default: 0.35s = 350ms).
     pub min_silence_duration_sec: f32,
+    /// Generous silence pause duration triggering cut during continuous silence (default: 0.6s = 600ms).
+    pub max_silence_duration_sec: f32,
     /// Energy threshold in dBFS below which audio is classified as silence (default: -40.0 dBFS).
     pub silence_threshold_dbfs: f32,
     /// Cosine fade duration applied to energy-trough cut boundaries (default: 0.02s = 20ms).
@@ -35,6 +37,7 @@ impl Default for VadConfig {
             hard_split_duration_sec: 24.0,
             trough_search_start_sec: 18.0,
             min_silence_duration_sec: 0.35,
+            max_silence_duration_sec: 0.6,
             silence_threshold_dbfs: -40.0,
             fade_duration_sec: 0.02,
             trough_window_sec: 0.05,
@@ -51,20 +54,21 @@ pub struct AudioChunk {
     pub buffer: AudioBuffer,
     /// Indicates whether this is the final chunk of a dictation session.
     pub is_final_chunk: bool,
-    /// Chunk duration in seconds.
-    pub duration_sec: f32,
 }
 
 impl AudioChunk {
     /// Creates a new `AudioChunk`.
     pub fn new(chunk_index: usize, buffer: AudioBuffer, is_final_chunk: bool) -> Self {
-        let duration_sec = buffer.duration_seconds();
         Self {
             chunk_index,
             buffer,
             is_final_chunk,
-            duration_sec,
         }
+    }
+
+    /// Returns the chunk duration in seconds from the underlying buffer.
+    pub fn duration_seconds(&self) -> f32 {
+        self.buffer.duration_seconds()
     }
 
     /// Returns a reference to the chunk's raw PCM samples.
@@ -75,7 +79,7 @@ impl AudioChunk {
 
 /// Computes the Root Mean Square (RMS) energy of a slice of 16-bit PCM samples in dBFS.
 /// Returns -100.0 dBFS for empty or digital zero signals.
-pub fn compute_frame_rms_dbfs(samples: &[i16]) -> f32 {
+pub(crate) fn compute_frame_rms_dbfs(samples: &[i16]) -> f32 {
     if samples.is_empty() {
         return -100.0;
     }
@@ -89,6 +93,43 @@ pub fn compute_frame_rms_dbfs(samples: &[i16]) -> f32 {
         return -100.0;
     }
     (20.0 * rms.log10()) as f32
+}
+
+/// Helper to apply a cosine fade curve (in or out) to a slice of 16-bit PCM samples.
+fn apply_cosine_fade(samples: &mut [i16], fade_in: bool) {
+    let count = samples.len();
+    if count == 0 {
+        return;
+    }
+    for (k, sample) in samples.iter_mut().enumerate() {
+        let factor = if fade_in {
+            let t = k as f64 / count as f64;
+            (0.5 * std::f64::consts::PI * t).sin()
+        } else {
+            let t = (k + 1) as f64 / count as f64;
+            (0.5 * std::f64::consts::PI * t).cos()
+        };
+        *sample = (*sample as f64 * factor)
+            .round()
+            .clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+    }
+}
+
+/// Applies a cosine fade-out to the trailing samples of a buffer.
+pub(crate) fn apply_cosine_fade_out(samples: &mut [i16], fade_samples: usize) {
+    let count = fade_samples.min(samples.len());
+    if count > 0 {
+        let start_idx = samples.len() - count;
+        apply_cosine_fade(&mut samples[start_idx..], false);
+    }
+}
+
+/// Applies a cosine fade-in to the leading samples of a buffer.
+pub(crate) fn apply_cosine_fade_in(samples: &mut [i16], fade_samples: usize) {
+    let count = fade_samples.min(samples.len());
+    if count > 0 {
+        apply_cosine_fade(&mut samples[..count], true);
+    }
 }
 
 /// Pure-Rust Voice Activity Detection (VAD) chunker with zero acoustic overlap
@@ -149,33 +190,55 @@ impl VadChunker {
     }
 
     /// Estimates voice activity probability for a frame given its energy in dBFS.
+    ///
+    /// Incorporates the adaptive noise floor and silence threshold. Returns values
+    /// strictly below 0.3 for silence frames (at or below `silence_threshold_dbfs` or
+    /// within 3 dB of the noise floor).
     pub fn frame_speech_probability(&self, dbfs: f32) -> f32 {
-        let floor = self.noise_floor_dbfs;
+        let floor = self.noise_floor_dbfs + 3.0;
         let ceiling = self.config.silence_threshold_dbfs + 10.0;
-        if dbfs <= floor + 3.0 {
-            0.0
-        } else if dbfs >= ceiling {
-            1.0
-        } else {
-            ((dbfs - (floor + 3.0)) / (ceiling - (floor + 3.0))).clamp(0.0, 1.0)
+        let threshold = self.config.silence_threshold_dbfs;
+
+        if dbfs <= floor {
+            return 0.0;
         }
+
+        if dbfs <= threshold {
+            if threshold <= floor {
+                return 0.0;
+            }
+            let ratio = (dbfs - floor) / (threshold - floor);
+            return (ratio * 0.29).clamp(0.0, 0.29);
+        }
+
+        if dbfs >= ceiling {
+            return 1.0;
+        }
+
+        if ceiling <= threshold {
+            return 1.0;
+        }
+
+        let ratio = (dbfs - threshold) / (ceiling - threshold);
+        (0.3 + 0.7 * ratio).clamp(0.3, 1.0)
     }
 
     /// Pushes incoming 16kHz mono `i16` PCM samples into the stream processor.
     ///
     /// Slices audio into chunks when:
-    /// 1. Natural Pause: Accumulated audio $\ge 10\text{s}$ and silence $\ge 350\text{ms}$ is detected.
-    ///    Slices strictly at the midpoint of the silence valley with 0ms overlap.
-    /// 2. Unbroken Speech: Audio exceeds 24.0s without a 350ms pause.
+    /// 1. Natural Pause: Accumulated audio $\ge 10\text{s}$ and silence valley $\ge 350\text{ms}$ is detected.
+    ///    Slices strictly at the midpoint of the silence valley with 0ms overlap when speech resumes,
+    ///    when silence persists past `max_silence_duration_sec` (600ms), or when reaching `max_chunk_duration_sec` (22s).
+    /// 2. Unbroken Speech: Audio reaches `hard_split_duration_sec` (24.0s) without a detected pause.
     ///    Slices at the global minimum energy trough in the 18.0s–24.0s window with 20ms cosine fade.
     pub fn push_samples(&mut self, samples: &[i16]) -> Vec<AudioChunk> {
         self.buffer.extend_from_slice(samples);
         let mut chunks = Vec::new();
 
         while self.analyzed_samples + self.config.frame_size <= self.buffer.len() {
-            let frame =
-                &self.buffer[self.analyzed_samples..self.analyzed_samples + self.config.frame_size];
-            let dbfs = compute_frame_rms_dbfs(frame);
+            let frame_start = self.analyzed_samples;
+            let frame_end = frame_start + self.config.frame_size;
+            let dbfs = compute_frame_rms_dbfs(&self.buffer[frame_start..frame_end]);
 
             // Update adaptive noise floor
             if dbfs < self.noise_floor_dbfs {
@@ -184,33 +247,29 @@ impl VadChunker {
                 self.noise_floor_dbfs = 0.999 * self.noise_floor_dbfs + 0.001 * dbfs;
             }
 
-            let is_silence = dbfs <= self.config.silence_threshold_dbfs;
+            let p_speech = self.frame_speech_probability(dbfs);
+            let is_silence = p_speech < 0.3;
 
-            if is_silence {
-                if self.silence_start_sample.is_none() {
-                    self.silence_start_sample = Some(self.analyzed_samples);
-                }
-            } else {
-                self.silence_start_sample = None;
-            }
+            self.analyzed_samples = frame_end;
 
-            self.analyzed_samples += self.config.frame_size;
-
-            let accumulated_sec = self.buffer.len() as f32 / self.config.sample_rate as f32;
-
-            // Condition 1: Silence Valley Midpoint Slicing (0ms overlap)
-            if accumulated_sec >= self.config.min_chunk_duration_sec {
-                if let Some(silence_start) = self.silence_start_sample {
-                    let silence_samples = self.analyzed_samples - silence_start;
+            if !is_silence {
+                // Speech resumed or is continuing
+                if let Some(silence_start) = self.silence_start_sample.take() {
+                    let silence_samples = frame_start - silence_start;
                     let silence_sec = silence_samples as f32 / self.config.sample_rate as f32;
-                    if silence_sec >= self.config.min_silence_duration_sec {
-                        let slice_point = silence_start + silence_samples / 2;
+                    let accumulated_before_silence =
+                        silence_start as f32 / self.config.sample_rate as f32;
 
+                    if accumulated_before_silence >= self.config.min_chunk_duration_sec
+                        && silence_sec >= self.config.min_silence_duration_sec
+                    {
+                        // Sliced precisely at the midpoint of the completed silence valley
+                        let slice_point = silence_start + silence_samples / 2;
                         let chunk_samples = self.buffer[..slice_point].to_vec();
                         self.buffer.drain(..slice_point);
 
                         self.analyzed_samples = self.analyzed_samples.saturating_sub(slice_point);
-                        self.silence_start_sample = Some(0);
+                        self.silence_start_sample = None;
 
                         let chunk = AudioChunk::new(
                             self.chunk_index,
@@ -222,10 +281,68 @@ impl VadChunker {
                         continue;
                     }
                 }
+            } else {
+                // Silence frame
+                if self.silence_start_sample.is_none() {
+                    self.silence_start_sample = Some(frame_start);
+                }
+
+                let silence_start = self.silence_start_sample.unwrap();
+                let silence_samples = self.analyzed_samples - silence_start;
+                let silence_sec = silence_samples as f32 / self.config.sample_rate as f32;
+                let accumulated_before_silence =
+                    silence_start as f32 / self.config.sample_rate as f32;
+                let current_accumulated_sec =
+                    self.buffer.len() as f32 / self.config.sample_rate as f32;
+
+                // Case 1A: Silence persists past generous pause threshold (e.g. 600ms)
+                if accumulated_before_silence >= self.config.min_chunk_duration_sec
+                    && silence_sec >= self.config.max_silence_duration_sec
+                {
+                    let slice_point = silence_start + silence_samples / 2;
+                    let chunk_samples = self.buffer[..slice_point].to_vec();
+                    self.buffer.drain(..slice_point);
+
+                    self.analyzed_samples = self.analyzed_samples.saturating_sub(slice_point);
+                    self.silence_start_sample = Some(0);
+
+                    let chunk = AudioChunk::new(
+                        self.chunk_index,
+                        AudioBuffer::new(self.config.sample_rate, 1, chunk_samples),
+                        false,
+                    );
+                    self.chunk_index += 1;
+                    chunks.push(chunk);
+                    continue;
+                }
+
+                // Case 1B: Audio reaches max_chunk_duration_sec (22s) during a detected pause (>= 350ms)
+                if current_accumulated_sec >= self.config.max_chunk_duration_sec
+                    && accumulated_before_silence >= self.config.min_chunk_duration_sec
+                    && silence_sec >= self.config.min_silence_duration_sec
+                {
+                    let slice_point = silence_start + silence_samples / 2;
+                    let chunk_samples = self.buffer[..slice_point].to_vec();
+                    self.buffer.drain(..slice_point);
+
+                    self.analyzed_samples = self.analyzed_samples.saturating_sub(slice_point);
+                    self.silence_start_sample = Some(0);
+
+                    let chunk = AudioChunk::new(
+                        self.chunk_index,
+                        AudioBuffer::new(self.config.sample_rate, 1, chunk_samples),
+                        false,
+                    );
+                    self.chunk_index += 1;
+                    chunks.push(chunk);
+                    continue;
+                }
             }
 
-            // Condition 2: Energy-Trough Fallback Splitter (> 24s Continuous Speech)
-            if accumulated_sec >= self.config.hard_split_duration_sec {
+            let current_accumulated_sec = self.buffer.len() as f32 / self.config.sample_rate as f32;
+
+            // Condition 2: Unbroken speech reaches hard_split_duration_sec (24.0s)
+            if current_accumulated_sec >= self.config.hard_split_duration_sec {
                 let slice_point = self.find_energy_trough_slice_point();
                 let fade_samples =
                     (self.config.fade_duration_sec * self.config.sample_rate as f32) as usize;
@@ -252,7 +369,7 @@ impl VadChunker {
         chunks
     }
 
-    /// Flushes any remaining buffered samples when recording concludes.
+    /// Flushes any remaining buffered samples when dictation session concludes.
     ///
     /// Returns `Some(AudioChunk)` marked with `is_final_chunk = true`, or `None`
     /// if the buffer is empty.
@@ -274,16 +391,18 @@ impl VadChunker {
         Some(chunk)
     }
 
-    /// Identifies the midpoint of the minimum energy trough within the search window.
+    /// Identifies the midpoint of the minimum energy trough within the search window [18.0s, 24.0s].
     fn find_energy_trough_slice_point(&self) -> usize {
         let start_sample =
             (self.config.trough_search_start_sec * self.config.sample_rate as f32) as usize;
+        let hard_split_samples =
+            (self.config.hard_split_duration_sec * self.config.sample_rate as f32) as usize;
         let window_samples =
             (self.config.trough_window_sec * self.config.sample_rate as f32) as usize;
-        let end_sample = self.buffer.len();
+        let end_sample = self.buffer.len().min(hard_split_samples);
 
         if end_sample <= start_sample + window_samples {
-            return end_sample / 2;
+            return (start_sample + end_sample) / 2;
         }
 
         let mut sum_sq: f64 = self.buffer[start_sample..start_sample + window_samples]
@@ -311,38 +430,6 @@ impl VadChunker {
         }
 
         best_i + window_samples / 2
-    }
-}
-
-/// Applies a cosine fade-out to the trailing samples of a buffer.
-pub fn apply_cosine_fade_out(samples: &mut [i16], fade_samples: usize) {
-    let len = samples.len();
-    let count = fade_samples.min(len);
-    if count == 0 {
-        return;
-    }
-    let start_idx = len - count;
-    for (k, sample) in samples[start_idx..].iter_mut().enumerate() {
-        let t = (k + 1) as f64 / count as f64;
-        let factor = (0.5 * std::f64::consts::PI * t).cos();
-        *sample = (*sample as f64 * factor)
-            .round()
-            .clamp(i16::MIN as f64, i16::MAX as f64) as i16;
-    }
-}
-
-/// Applies a cosine fade-in to the leading samples of a buffer.
-pub fn apply_cosine_fade_in(samples: &mut [i16], fade_samples: usize) {
-    let count = fade_samples.min(samples.len());
-    if count == 0 {
-        return;
-    }
-    for (k, sample) in samples[..count].iter_mut().enumerate() {
-        let t = k as f64 / count as f64;
-        let factor = (0.5 * std::f64::consts::PI * t).sin();
-        *sample = (*sample as f64 * factor)
-            .round()
-            .clamp(i16::MIN as f64, i16::MAX as f64) as i16;
     }
 }
 
@@ -379,12 +466,14 @@ mod tests {
     fn test_silence_midpoint_cut_zero_overlap() {
         let mut chunker = VadChunker::with_default_config();
 
-        // 10.0s speech + 0.5s silence (total 10.5s)
-        let speech = generate_sine_pcm(10.0, 440.0, 8000.0);
+        // 10.0s speech + 0.5s silence valley + 1.0s speech (total 11.5s)
+        let speech1 = generate_sine_pcm(10.0, 440.0, 8000.0);
         let silence = generate_silence_pcm(0.5);
+        let speech2 = generate_sine_pcm(1.0, 440.0, 8000.0);
 
-        let mut all_samples = speech.clone();
+        let mut all_samples = speech1;
         all_samples.extend_from_slice(&silence);
+        all_samples.extend_from_slice(&speech2);
 
         // Push in 100ms frames to simulate streaming
         let mut emitted = Vec::new();
@@ -392,23 +481,22 @@ mod tests {
             emitted.extend(chunker.push_samples(chunk));
         }
 
-        // Exactly one chunk should be emitted on the silence pause
+        // Exactly one chunk should be emitted when speech resumes after the 0.5s silence
         assert_eq!(
             emitted.len(),
             1,
-            "Expected 1 chunk emitted on natural pause"
+            "Expected 1 chunk emitted on speech resumption"
         );
         let chunk0 = &emitted[0];
         assert_eq!(chunk0.chunk_index, 0);
         assert!(!chunk0.is_final_chunk);
 
-        // Midpoint slicing: silence started at 10.0s, detected at 10.35s (350ms pause).
-        // Midpoint is 10.0s + 175ms = 10.175s.
-        // Duration should be around 10.175s.
+        // Midpoint slicing: silence valley [10.0s, 10.5s).
+        // Midpoint is 10.0s + 250ms = 10.25s.
         assert!(
-            chunk0.duration_sec >= 10.15 && chunk0.duration_sec <= 10.20,
-            "Chunk duration should be ~10.175s, got {}",
-            chunk0.duration_sec
+            (chunk0.duration_seconds() - 10.25).abs() < 0.05,
+            "Chunk duration should be ~10.25s, got {}",
+            chunk0.duration_seconds()
         );
 
         // Finalize flushes the remaining audio as the final chunk
@@ -433,14 +521,94 @@ mod tests {
     }
 
     #[test]
+    fn test_silence_persisting_past_generous_pause_threshold() {
+        let mut chunker = VadChunker::with_default_config();
+
+        // 10.0s speech + 0.8s silence (exceeds 600ms pause threshold)
+        let speech = generate_sine_pcm(10.0, 440.0, 8000.0);
+        let silence = generate_silence_pcm(0.8);
+
+        let mut all_samples = speech;
+        all_samples.extend_from_slice(&silence);
+
+        let mut emitted = Vec::new();
+        for chunk in all_samples.chunks(1600) {
+            emitted.extend(chunker.push_samples(chunk));
+        }
+
+        assert_eq!(
+            emitted.len(),
+            1,
+            "Expected 1 chunk emitted when silence reaches 600ms"
+        );
+        let chunk0 = &emitted[0];
+        // At 600ms silence (10.6s), cut at midpoint: 10.0s + 300ms = 10.3s
+        assert!(
+            (chunk0.duration_seconds() - 10.3).abs() < 0.05,
+            "Chunk duration should be ~10.3s, got {}",
+            chunk0.duration_seconds()
+        );
+
+        let chunk1 = chunker.finalize().expect("Final chunk should be present");
+        let mut concatenated = chunk0.samples().to_vec();
+        concatenated.extend_from_slice(chunk1.samples());
+        assert_eq!(concatenated, all_samples);
+    }
+
+    #[test]
+    fn test_max_chunk_duration_with_detected_pause() {
+        let mut chunker = VadChunker::with_default_config();
+
+        // 21.6s speech + 0.5s pause (total 22.1s, reaching 22s during pause)
+        let mut audio = generate_sine_pcm(21.6, 440.0, 8000.0);
+        audio.extend_from_slice(&generate_silence_pcm(0.5));
+
+        let mut emitted = Vec::new();
+        for chunk in audio.chunks(1600) {
+            emitted.extend(chunker.push_samples(chunk));
+        }
+
+        assert_eq!(
+            emitted.len(),
+            1,
+            "Expected chunk emitted when reaching 22s during detected pause"
+        );
+        let chunk0 = &emitted[0];
+        // At 22.0s, silence has lasted 0.4s (>= 350ms). Midpoint: 21.6s + 0.2s = 21.8s
+        assert!(
+            (chunk0.duration_seconds() - 21.8).abs() < 0.05,
+            "Chunk duration should be ~21.8s, got {}",
+            chunk0.duration_seconds()
+        );
+    }
+
+    #[test]
+    fn test_frame_speech_probability_and_noise_floor() {
+        let chunker = VadChunker::with_default_config();
+        // Digital silence
+        assert_eq!(chunker.frame_speech_probability(-100.0), 0.0);
+        // Near noise floor (-60.0 + 3.0 = -57.0)
+        assert_eq!(chunker.frame_speech_probability(-58.0), 0.0);
+        // Below silence threshold (-40.0)
+        assert!(chunker.frame_speech_probability(-45.0) < 0.3);
+        assert!(chunker.frame_speech_probability(-40.0) < 0.3);
+        // Above silence threshold
+        assert!(chunker.frame_speech_probability(-35.0) >= 0.3);
+        assert_eq!(chunker.frame_speech_probability(-30.0), 1.0);
+        assert_eq!(chunker.frame_speech_probability(-20.0), 1.0);
+    }
+
+    #[test]
     fn test_boundary_rms_silence_cut_under_minus_40_dbfs() {
         let mut chunker = VadChunker::with_default_config();
 
-        let speech = generate_sine_pcm(10.0, 440.0, 8000.0);
+        let speech1 = generate_sine_pcm(10.0, 440.0, 8000.0);
         let silence = generate_silence_pcm(0.5);
+        let speech2 = generate_sine_pcm(1.0, 440.0, 8000.0);
 
-        let mut audio = speech;
+        let mut audio = speech1;
         audio.extend_from_slice(&silence);
+        audio.extend_from_slice(&speech2);
 
         let emitted = chunker.push_samples(&audio);
         assert_eq!(emitted.len(), 1);
@@ -471,7 +639,7 @@ mod tests {
     fn test_unbroken_speech_triggers_energy_trough_with_cosine_fade() {
         let mut chunker = VadChunker::with_default_config();
 
-        // 25.0s of continuous speech without a 350ms pause.
+        // 25.0s of continuous speech without a pause.
         // Include a dip at 20.0s-20.1s (100ms inter-word dip with lower amplitude).
         let mut speech_25s = Vec::new();
         for i in 0..(25 * 16000) {
@@ -502,9 +670,9 @@ mod tests {
 
         // Sliced duration should be within the 18s-24s search window
         assert!(
-            chunk0.duration_sec >= 18.0 && chunk0.duration_sec <= 24.0,
+            chunk0.duration_seconds() >= 18.0 && chunk0.duration_seconds() <= 24.0,
             "Chunk duration should be within [18.0s, 24.0s], got {}",
-            chunk0.duration_sec
+            chunk0.duration_seconds()
         );
 
         // Verify cosine fade-out at end of Chunk 0:
@@ -548,7 +716,7 @@ mod tests {
         assert_eq!(final_chunk.chunk_index, 0);
         assert!(final_chunk.is_final_chunk);
         assert_eq!(final_chunk.samples(), &speech);
-        assert_eq!(final_chunk.duration_sec, 3.5);
+        assert_eq!(final_chunk.duration_seconds(), 3.5);
 
         // Subsequent finalize returns None
         assert!(chunker.finalize().is_none());
