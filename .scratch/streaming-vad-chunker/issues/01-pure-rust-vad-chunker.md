@@ -1,19 +1,20 @@
-# 01: Pure-Rust Voice Activity Detection (VAD) Audio Chunker
+# 01: Pure-Rust VAD Chunker with Zero-Overlap & Energy-Trough Splitter
 
 Status: ready-for-agent
 
 **What to build:**
-A continuous audio stream processor in `crates/core` that analyzes incoming 16kHz mono audio frames, calculates adaptive RMS energy to identify speech vs. silence periods, and extracts clean, standalone audio chunks.
+A continuous audio stream processor in `crates/core/src/audio/` that analyzes incoming 16kHz mono audio frames, detects natural silence pauses ($\ge 350\text{ms}$), slices chunks strictly at the midpoint of silence valleys with **0ms overlap**, and provides an energy-trough fallback splitter for unbroken speech > 24 seconds.
 
 **Key Requirements:**
-- Target chunk length: between 15 and 25 seconds.
-- Triggers a chunk cut when silence ($\ge 450\text{ms}$) is detected within the target window.
-- If speech continues unbroken past 28 seconds, forces a cut at 28 seconds to stay safely beneath Whisper's 30s ceiling.
-- Prepends a 200ms acoustic overlap window from the previous chunk's tail to prevent clipping word boundaries.
-- Zero C dependencies: 100% pure-safe Rust running on Desktop and Android NDK.
+- Target chunk length: between 10s and 22s.
+- Slice condition 1 (Natural Pause): Detects silence $\ge 350\text{ms}$ ($P_{\text{speech}} < 0.3$); cuts at silence midpoint.
+- Strictly **0ms acoustic overlap** (no replayed audio).
+- Slice condition 2 (Unbroken Speech > 24s): Analyzes the 18s–24s window for the global minimum energy trough, slices there, and applies a 20ms cosine fade-out and fade-in to prevent spectral clicks.
+- Pure Rust: Zero C-FFI dependencies, fully compatible with Desktop and Android NDK.
 
 **Blocked by:** None
 
-- [ ] Implement `VadChunker` with streaming frame intake and adaptive energy thresholding.
-- [ ] Implement chunk extraction preserving sample alignment, chunk index, and overlap context.
-- [ ] Unit tests verifying silence detection, maximum window enforcement, and boundary overlap integrity.
+- [ ] Implement `VadChunker` with streaming frame intake and adaptive silence detection.
+- [ ] Implement silence valley midpoint slicing with 0ms overlap.
+- [ ] Implement energy-trough fallback splitter with 20ms cosine crossfade.
+- [ ] Unit tests asserting that sliced boundaries have energy $\le -40\text{dBFS}$ and that continuous speech is sliced gracefully without clicks.
