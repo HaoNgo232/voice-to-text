@@ -9,7 +9,8 @@ import kotlin.math.sqrt
  */
 interface AudioCaptureRecorder {
     fun startCapture(listener: AudioCaptureListener): Boolean
-    fun stopCapture()
+    suspend fun stopCapture()
+    fun cancelCapture() = Unit
     fun isCapturing(): Boolean
 }
 

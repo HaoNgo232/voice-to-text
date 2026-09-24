@@ -88,13 +88,11 @@ impl AudioBufferStorage {
             let path = entry.path();
 
             if path.is_file() {
-                let is_wav = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.eq_ignore_ascii_case("wav"))
-                    .unwrap_or(false);
+                let is_audio = path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("flac")
+                });
 
-                if is_wav {
+                if is_audio {
                     let metadata = entry.metadata()?;
                     let modified = metadata.modified().unwrap_or(now);
                     let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
@@ -113,7 +111,7 @@ impl AudioBufferStorage {
         Ok(stats)
     }
 
-    /// Lists all `.wav` audio files currently residing in the audio buffer directory.
+    /// Lists all `.wav` and `.flac` audio buffer files currently residing in the audio buffer directory.
     pub fn list_audio_files(&self) -> Result<Vec<PathBuf>, StorageError> {
         let mut files = Vec::new();
         if !self.audio_dir.exists() {
@@ -124,11 +122,9 @@ impl AudioBufferStorage {
             let entry = entry?;
             let path = entry.path();
             if path.is_file()
-                && path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.eq_ignore_ascii_case("wav"))
-                    .unwrap_or(false)
+                && path.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac")
+                })
             {
                 files.push(path);
             }
@@ -137,8 +133,8 @@ impl AudioBufferStorage {
         Ok(files)
     }
 
-    /// Returns the session ID and path to the most recent audio file in the cache directory, if any.
-    pub fn latest_audio_file(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
+    /// Returns the session ID and path to the most recent audio buffer in the cache directory, if any.
+    pub fn latest_cached_audio(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
         let files = self.list_audio_files()?;
         if let Some(latest) = files.last() {
             let stem = latest
@@ -153,6 +149,13 @@ impl AudioBufferStorage {
         } else {
             Ok(None)
         }
+    }
+
+    #[deprecated(
+        note = "use latest_cached_audio instead to adhere to CONTEXT.md domain terminology"
+    )]
+    pub fn latest_audio_file(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
+        self.latest_cached_audio()
     }
 
     /// Calculates total size in bytes of all cached audio buffer files.
@@ -238,5 +241,40 @@ mod tests {
         assert!(stats.bytes_reclaimed > 0);
         assert!(!path_old.exists());
         assert!(path_new.exists());
+    }
+
+    #[test]
+    fn test_latest_cached_audio_and_flac_support() {
+        let dir = tempdir().expect("tempdir");
+        let storage = AudioBufferStorage::new(dir.path()).expect("new storage");
+
+        assert_eq!(storage.latest_cached_audio().unwrap(), None);
+
+        let buffer = sample_buffer();
+        let (session_id_1, wav_path) = storage.save_audio(&buffer).expect("save wav");
+
+        let (latest_id, latest_path) = storage
+            .latest_cached_audio()
+            .unwrap()
+            .expect("must find latest");
+        assert_eq!(latest_id, session_id_1);
+        assert_eq!(latest_path, wav_path);
+
+        // Create a flac buffer file with a later filename
+        let flac_path = storage
+            .audio_dir()
+            .join("20991231T235959Z_custom-flac-session.flac");
+        std::fs::write(&flac_path, b"dummy flac content").expect("write flac");
+
+        let files = storage.list_audio_files().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.contains(&flac_path));
+
+        let (latest_id_2, latest_path_2) = storage
+            .latest_cached_audio()
+            .unwrap()
+            .expect("must find latest flac");
+        assert_eq!(latest_id_2, "custom-flac-session");
+        assert_eq!(latest_path_2, flac_path);
     }
 }

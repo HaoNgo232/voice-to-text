@@ -98,9 +98,16 @@ impl StorageManager {
         self.history_store.records().to_vec()
     }
 
-    /// Returns the session ID and path of the most recently saved audio buffer file on disk, if any.
+    /// Returns the session ID and path of the most recently saved audio buffer in disk cache, if any.
+    pub fn latest_cached_audio(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
+        self.audio_storage.latest_cached_audio()
+    }
+
+    #[deprecated(
+        note = "use latest_cached_audio instead to adhere to CONTEXT.md domain terminology"
+    )]
     pub fn latest_audio_file(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
-        self.audio_storage.latest_audio_file()
+        self.latest_cached_audio()
     }
 
     /// Calculates total size in bytes of all cached audio buffer files.

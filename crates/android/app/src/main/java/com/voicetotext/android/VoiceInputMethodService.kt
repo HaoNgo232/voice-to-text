@@ -455,12 +455,14 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     private fun stopAndTranscribeSession() {
-        audioRecorder.stopCapture()
         stopTimer()
         waveformView?.setDictating(false)
         executeTranscriptionPipeline(
             processingStatus = "Đang xử lý...",
-            action = { engine.stopAndTranscribe() },
+            action = {
+                audioRecorder.stopCapture()
+                engine.stopAndTranscribe()
+            },
             fallbackError = "Chưa thu được âm thanh",
             resetOnSuccess = false
         )
@@ -665,7 +667,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        audioRecorder.stopCapture()
+        audioRecorder.cancelCapture()
         stopTimer()
         waveformView?.setDictating(false)
         engine.destroy()

@@ -144,38 +144,9 @@ impl DictationEngine {
 
         // Save raw audio to disk buffer PRIOR to calling cloud STT
         let (session_id, audio_path) = self.storage.save_audio(&audio)?;
-
-        match self.recognizer.transcribe(&audio).await {
-            Ok(transcript) => {
-                let duration_sec = audio.duration_seconds();
-                self.storage.record_success(
-                    &session_id,
-                    Some(audio_path.clone()),
-                    duration_sec,
-                    &transcript,
-                )?;
-                self.last_session = Some(LastSession {
-                    session_id,
-                    audio_buffer: audio,
-                    audio_file_path: audio_path,
-                });
-
-                if let Some(ref injector) = self.injector {
-                    injector.inject(&transcript).await?;
-                }
-
-                Ok(transcript)
-            }
-            Err(err) => {
-                // Audio buffer remains safely preserved on disk and in state for zero re-speaking
-                self.last_session = Some(LastSession {
-                    session_id,
-                    audio_buffer: audio,
-                    audio_file_path: audio_path,
-                });
-                Err(DictationError::Recognizer(err))
-            }
-        }
+        let result = self.recognizer.transcribe(&audio).await;
+        self.handle_transcription_result(session_id, audio_path, audio, result)
+            .await
     }
 
     /// Re-submits the preserved audio buffer from the most recent session
@@ -185,43 +156,69 @@ impl DictationEngine {
     /// recovers the most recently cached audio buffer from the 24-hour disk cache.
     /// If successful, saves the result into Transcription History.
     pub async fn retry_last(&mut self) -> Result<String, DictationError> {
-        let (session_id, audio_path, audio) = match self.last_session.as_ref() {
-            Some(last) => {
-                let audio = if last.audio_file_path.exists() {
-                    self.storage
-                        .load_audio(&last.audio_file_path)
-                        .unwrap_or_else(|_| last.audio_buffer.clone())
-                } else {
-                    last.audio_buffer.clone()
-                };
-                (last.session_id.clone(), last.audio_file_path.clone(), audio)
-            }
-            None => {
-                // Recover from the most recently saved audio buffer on disk
-                if let Ok(Some((session_id, path))) = self.storage.latest_audio_file() {
-                    let audio = self.storage.load_audio(&path)?;
-                    (session_id, path, audio)
-                } else {
-                    return Err(DictationError::NoPreviousSession);
-                }
-            }
-        };
+        let session = self.get_or_recover_last_session()?;
+        let result = self.recognizer.transcribe(&session.audio_buffer).await;
+        self.handle_transcription_result(
+            session.session_id,
+            session.audio_file_path,
+            session.audio_buffer,
+            result,
+        )
+        .await
+    }
 
-        match self.recognizer.transcribe(&audio).await {
+    /// Recovers the most recent session from in-memory state or disk buffer cache.
+    fn get_or_recover_last_session(&self) -> Result<LastSession, DictationError> {
+        if let Some(last) = self.last_session.as_ref() {
+            let audio = if last.audio_file_path.exists() {
+                self.storage
+                    .load_audio(&last.audio_file_path)
+                    .unwrap_or_else(|_| last.audio_buffer.clone())
+            } else {
+                last.audio_buffer.clone()
+            };
+            return Ok(LastSession {
+                session_id: last.session_id.clone(),
+                audio_file_path: last.audio_file_path.clone(),
+                audio_buffer: audio,
+            });
+        }
+
+        if let Ok(Some((session_id, path))) = self.storage.latest_cached_audio() {
+            let audio = self.storage.load_audio(&path)?;
+            return Ok(LastSession {
+                session_id,
+                audio_file_path: path,
+                audio_buffer: audio,
+            });
+        }
+
+        Err(DictationError::NoPreviousSession)
+    }
+
+    /// Handles transcription post-processing, buffer retention, history persistence, and text injection.
+    async fn handle_transcription_result(
+        &mut self,
+        session_id: String,
+        audio_path: PathBuf,
+        audio: AudioBuffer,
+        result: Result<String, crate::error::RecognizerError>,
+    ) -> Result<String, DictationError> {
+        self.last_session = Some(LastSession {
+            session_id: session_id.clone(),
+            audio_buffer: audio.clone(),
+            audio_file_path: audio_path.clone(),
+        });
+
+        match result {
             Ok(transcript) => {
                 let duration_sec = audio.duration_seconds();
                 self.storage.record_success(
                     &session_id,
-                    Some(audio_path.clone()),
+                    Some(audio_path),
                     duration_sec,
                     &transcript,
                 )?;
-
-                self.last_session = Some(LastSession {
-                    session_id,
-                    audio_buffer: audio,
-                    audio_file_path: audio_path,
-                });
 
                 if let Some(ref injector) = self.injector {
                     injector.inject(&transcript).await?;
@@ -229,14 +226,7 @@ impl DictationEngine {
 
                 Ok(transcript)
             }
-            Err(err) => {
-                self.last_session = Some(LastSession {
-                    session_id,
-                    audio_buffer: audio,
-                    audio_file_path: audio_path,
-                });
-                Err(DictationError::Recognizer(err))
-            }
+            Err(err) => Err(DictationError::Recognizer(err)),
         }
     }
 

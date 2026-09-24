@@ -35,6 +35,7 @@ class LiveAudioRecorder(
     }
 
     private val isRunning = AtomicBoolean(false)
+    private val isStopping = AtomicBoolean(false)
     private var recordingJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private var activeListener: AudioCaptureListener? = null
@@ -102,12 +103,13 @@ class LiveAudioRecorder(
 
         audioRecord = record
         isRunning.set(true)
+        isStopping.set(false)
         activeListener = listener
 
         recordingJob = CoroutineScope(ioDispatcher).launch {
             val buffer = ByteArray(1024) // ~32ms chunks at 16kHz mono 16-bit
             try {
-                while (isActive) {
+                while (isActive && !isStopping.get()) {
                     val readBytes = record.read(buffer, 0, buffer.size)
                     if (readBytes > 0) {
                         val chunk = buffer.copyOf(readBytes)
@@ -124,11 +126,10 @@ class LiveAudioRecorder(
                     } else {
                         break
                     }
-                    if (!isRunning.get()) {
-                        break
-                    }
                 }
-                // Guaranteed drain: capture any remaining trailing samples in AudioRecord's buffer
+
+                // Guaranteed trailing drain: capture any remaining trailing samples in AudioRecord's buffer
+                // WHILE STILL IN RECORDSTATE_RECORDING before stopping the hardware device!
                 val drainBuffer = ByteArray(1024)
                 while (true) {
                     val readBytes = record.read(drainBuffer, 0, drainBuffer.size, AudioRecord.READ_NON_BLOCKING)
@@ -144,6 +145,8 @@ class LiveAudioRecorder(
                 listener.onError("Lỗi trong quá trình thu âm")
             } finally {
                 cleanupInternal()
+                isRunning.set(false)
+                isStopping.set(false)
             }
         }
 
@@ -151,25 +154,13 @@ class LiveAudioRecorder(
         return true
     }
 
-    override fun stopCapture() {
-        if (!isRunning.compareAndSet(true, false)) return
+    override suspend fun stopCapture() {
+        if (!isRunning.get() || isStopping.getAndSet(true)) return
 
-        audioRecord?.let { record ->
-            try {
-                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    record.stop()
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Lỗi khi dừng thiết bị thu âm", e)
-            }
-        }
-
-        // Wait for the background recording job to drain all remaining trailing samples
+        // Asynchronously wait for the background recording job to drain all remaining trailing samples
         try {
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(500L) {
-                    recordingJob?.join()
-                }
+            kotlinx.coroutines.withTimeoutOrNull(500L) {
+                recordingJob?.join()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Lỗi khi chờ luồng thu âm kết thúc", e)
@@ -179,6 +170,14 @@ class LiveAudioRecorder(
         cleanupInternal()
         activeListener = null
         Log.i(TAG, "Audio capture stopped and trailing buffer drained")
+    }
+
+    override fun cancelCapture() {
+        isStopping.set(true)
+        isRunning.set(false)
+        recordingJob?.cancel()
+        cleanupInternal()
+        activeListener = null
     }
 
     override fun isCapturing(): Boolean = isRunning.get()

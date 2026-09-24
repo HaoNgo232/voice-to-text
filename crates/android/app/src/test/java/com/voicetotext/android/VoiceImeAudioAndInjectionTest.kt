@@ -29,10 +29,15 @@ class FakeAudioCaptureRecorder : AudioCaptureRecorder {
         return true
     }
 
-    override fun stopCapture() {
+    override suspend fun stopCapture() {
         trailingChunkToFlushOnStop?.let { chunk ->
             listener?.onPcmChunk(chunk)
         }
+        capturing = false
+        listener = null
+    }
+
+    override fun cancelCapture() {
         capturing = false
         listener = null
     }
