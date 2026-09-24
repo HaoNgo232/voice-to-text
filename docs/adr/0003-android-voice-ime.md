@@ -9,18 +9,23 @@ However, modern Android security standards and high-security mobile applications
 We supersede the accessibility overlay approach with an official **Android Voice Input Method Editor (`InputMethodService`)** architecture.
 
 1. **System Registration:**
-   The Android application registers as an official Voice IME in `AndroidManifest.xml` with `BIND_INPUT_METHOD` permission and the `android.view.InputMethod` action.
+   The Android application registers as an official Voice IME in `AndroidManifest.xml` with `BIND_INPUT_METHOD` permission and the `android.view.InputMethod` action, declaring a voice subtype (`android:imeSubtypeMode="voice"`) in `method.xml`.
 2. **Minimal Permissions:**
    Requires only `RECORD_AUDIO` (Microphone). Does not require `AccessibilityService` or `SYSTEM_ALERT_WINDOW` (Overlay). Banking applications run unimpeded.
 3. **Direct Text Injection:**
    Voice transcription commits text directly into any active input field using standard Android `InputConnection.commitText(text, 1)` and `requestCursorUpdates()`.
-4. **Fast Keyboard Switching:**
-   Provides an immediate one-tap return to the user's primary soft keyboard (Gboard, Laban Key) via `switchInputMethod()` / `shouldOfferSwitchingToNextInputMethod()`.
-5. **Core Dictation Engine Reuse:**
+4. **Fast Keyboard Switching & Subtype Hand-off:**
+   Provides a two-way dictation flow with primary soft keyboards (Laban Key, Gboard):
+   - When Google Voice Typing is disabled in system settings, primary keyboards query the system for the active voice subtype and hand off directly to this IME when the user taps their native mic button.
+   - On text commit, `switchToPreviousKeyboard()` automatically returns focus to the primary keyboard (`KEY_AUTO_SWITCH_BACK`).
+5. **Edge-to-Edge Navigation Bar Insets:**
+   Under Android 15 (API 35+), `InputMethodService` applies `WindowInsetsCompat.Type.navigationBars()` to prevent system navigation bars from overlapping interactive elements, and aligns window navigation bar colors with the minimalist palette.
+6. **Core Dictation Engine Reuse:**
    Reuses the shared Rust `DictationEngine` via JNI/NDK bindings (`crates/core`), preserving the 16kHz audio capture pipeline, Groq Whisper cloud STT, 24h Audio Buffer resilience, and one-tap retry mechanism.
 
 ## Consequences
 - Full compatibility with banking and security-restricted Android applications.
+- Seamless two-way integration with Laban Key and other primary keyboards without proprietary plugins.
 - Zero accessibility node traversal latency or focus-loss injection failures.
-- Eliminates fragile keyboard window boundary calculations and orientation clipping bugs.
+- Robust UI alignment across 3-button and gesture navigation on Android 15.
 - Requires user to enable Voice IME in Android Language & Input settings during initial onboarding.

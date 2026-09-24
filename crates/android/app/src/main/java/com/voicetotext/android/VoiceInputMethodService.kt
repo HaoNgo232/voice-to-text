@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -20,6 +21,10 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,6 +97,26 @@ open class VoiceInputMethodService : InputMethodService() {
         }
     }
 
+    override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
+        super.onConfigureWindow(win, isFullscreen, isCandidatesOnly)
+        applyNavigationBarTheme(win)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyNavigationBarTheme(win: Window?) {
+        if (win == null) return
+        try {
+            win.navigationBarColor = ImeUiHelper.COLOR_BACKGROUND
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                win.isNavigationBarContrastEnforced = false
+            }
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            controller.isAppearanceLightNavigationBars = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to apply navigation bar theme", e)
+        }
+    }
+
     override fun onCreateInputView(): View {
         val density = resources.displayMetrics.density
         val dp8 = (8 * density).toInt()
@@ -109,6 +134,25 @@ open class VoiceInputMethodService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
+
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
+            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            view.updatePadding(
+                left = dp16 + navBars.left,
+                top = dp8,
+                right = dp16 + navBars.right,
+                bottom = dp16 + navBars.bottom
+            )
+            insets
+        }
+
+        layout.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                applyNavigationBarTheme(window?.window)
+                ViewCompat.requestApplyInsets(v)
+            }
+            override fun onViewDetachedFromWindow(v: View) {}
+        })
 
         // Minimalist Surface Card (White #FFFFFF with #EAEAEA 1px border, corner radius 12dp max per minimalist-ui)
         val surfaceCard = LinearLayout(this).apply {
@@ -262,6 +306,8 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        applyNavigationBarTheme(window?.window)
+        rootView?.let { ViewCompat.requestApplyInsets(it) }
         currentInputConnection?.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
         statusTextView?.text = "Sẵn sàng"
         timerTextView?.text = "00:00"

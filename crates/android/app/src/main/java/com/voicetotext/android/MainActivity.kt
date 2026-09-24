@@ -315,6 +315,36 @@ class MainActivity : AppCompatActivity() {
 
         layout.addView(step4Card)
 
+        val spacer5 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp16)
+        }
+        layout.addView(spacer5)
+
+        // Tip Card: Integration with Laban Key / Gboard (minimalist-ui)
+        val tipCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 12f, ImeUiHelper.COLOR_BORDER, 1)
+            setPadding(dp16, dp16, dp16, dp16)
+        }
+
+        val tipTitle = TextView(this).apply {
+            text = "Mẹo tích hợp Laban Key & Gboard"
+            textSize = 16f
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            setPadding(0, 0, 0, (8 * density).toInt())
+        }
+        tipCard.addView(tipTitle)
+
+        val tipContent = TextView(this).apply {
+            text = "Để nút Micro trên thanh công cụ Laban Key tự động kích hoạt bàn phím giọng nói này: Vào Cài đặt hệ thống > Bàn phím trên màn hình và tắt \"Nhập liệu bằng giọng nói của Google\". Khi đó, bấm phím Micro trên Laban Key sẽ mở thẳng bộ nhập giọng nói này mà không cần bấm đổi bàn phím thủ công."
+            textSize = 13f
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
+            setLineSpacing(0f, 1.25f)
+        }
+        tipCard.addView(tipContent)
+
+        layout.addView(tipCard)
+
         scrollView.addView(layout)
         setContentView(scrollView)
 
