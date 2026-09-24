@@ -584,15 +584,22 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     /**
-     * Commits transcribed text directly into the active target input field via InputConnection,
-     * and updates the cursor position per ADR-0003 §3.
+     * Commits transcribed text directly into the active target input field via InputConnection
+     * in a single atomic batch edit, positioning the cursor cleanly at the end of the newly
+     * committed text without oscillation or screen flicker (ADR-0003 §3).
      */
     fun commitTextToInput(text: String, inputConnection: InputConnection? = currentInputConnection): Boolean {
         val ic: InputConnection? = inputConnection
         return if (ic != null) {
-            ic.commitText(text, 1)
+            ic.beginBatchEdit()
+            try {
+                ic.finishComposingText()
+                ic.commitText(text, 1)
+            } finally {
+                ic.endBatchEdit()
+            }
             ic.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
-            Log.i(TAG, "Committed text into InputConnection: $text")
+            Log.i(TAG, "Committed text atomically into InputConnection: $text")
             true
         } else {
             Log.w(TAG, "No active InputConnection available to commit text")

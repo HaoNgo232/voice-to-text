@@ -16,6 +16,7 @@ use crate::recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, Sp
 #[derive(Clone)]
 pub struct AndroidAudioSource {
     samples: Arc<Mutex<Vec<i16>>>,
+    pending_byte: Arc<Mutex<Option<u8>>>,
     is_recording: Arc<AtomicBool>,
     sample_rate: u32,
     channels: u16,
@@ -31,6 +32,7 @@ impl AndroidAudioSource {
     pub fn new() -> Self {
         Self {
             samples: Arc::new(Mutex::new(Vec::new())),
+            pending_byte: Arc::new(Mutex::new(None)),
             is_recording: Arc::new(AtomicBool::new(false)),
             sample_rate: 16000,
             channels: 1,
@@ -40,6 +42,7 @@ impl AndroidAudioSource {
     pub fn with_format(sample_rate: u32, channels: u16) -> Self {
         Self {
             samples: Arc::new(Mutex::new(Vec::new())),
+            pending_byte: Arc::new(Mutex::new(None)),
             is_recording: Arc::new(AtomicBool::new(false)),
             sample_rate,
             channels,
@@ -47,16 +50,36 @@ impl AndroidAudioSource {
     }
 
     /// Appends a raw PCM 16-bit signed chunk (little endian).
+    /// Preserves alignment across odd-length byte chunks so no trailing audio bytes are dropped or misaligned.
     #[allow(unknown_lints)]
     #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_pcm_bytes(&self, bytes: &[u8]) {
-        let chunk: Vec<i16> = bytes
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
-            .collect();
+        if bytes.is_empty() {
+            return;
+        }
         let mut samples = self.samples.lock().unwrap();
-        if self.is_recording.load(Ordering::SeqCst) {
-            samples.extend(chunk);
+        if !self.is_recording.load(Ordering::SeqCst) {
+            return;
+        }
+
+        let mut pending = self.pending_byte.lock().unwrap();
+        let mut offset = 0;
+
+        if let Some(prev) = pending.take() {
+            let sample = i16::from_le_bytes([prev, bytes[0]]);
+            samples.push(sample);
+            offset = 1;
+        }
+
+        let slice = &bytes[offset..];
+        let chunks = slice.chunks_exact(2);
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            *pending = Some(rem[0]);
+        }
+
+        for chunk in chunks {
+            samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
         }
     }
 
@@ -71,6 +94,7 @@ impl AndroidAudioSource {
     /// Clears any buffered samples.
     pub fn clear(&self) {
         self.samples.lock().unwrap().clear();
+        *self.pending_byte.lock().unwrap() = None;
     }
 
     /// Current count of buffered samples.
@@ -83,6 +107,7 @@ impl AudioSource for AndroidAudioSource {
     fn start(&mut self) -> Result<(), AudioError> {
         let mut samples = self.samples.lock().unwrap();
         samples.clear();
+        *self.pending_byte.lock().unwrap() = None;
         self.is_recording.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -90,6 +115,7 @@ impl AudioSource for AndroidAudioSource {
     fn stop(&mut self) -> Result<AudioBuffer, AudioError> {
         let mut lock = self.samples.lock().unwrap();
         self.is_recording.store(false, Ordering::SeqCst);
+        *self.pending_byte.lock().unwrap() = None;
         let samples = std::mem::take(&mut *lock);
         if samples.is_empty() {
             return Err(AudioError::EmptyBuffer);
@@ -421,6 +447,21 @@ mod tests {
         // Little-endian 16-bit integers: 0x0001 (1), 0x0002 (2), 0xFFFE (-2)
         let bytes: [u8; 6] = [0x01, 0x00, 0x02, 0x00, 0xFE, 0xFF];
         source.push_pcm_bytes(&bytes);
+
+        let buffer = source.stop().expect("stop");
+        assert_eq!(buffer.samples, vec![1, 2, -2]);
+    }
+
+    #[test]
+    fn test_android_audio_source_odd_pcm_bytes_reassembly() {
+        let mut source = AndroidAudioSource::new();
+        source.start().expect("start");
+
+        // Split 3 samples ([1, 2, -2]) across odd-sized chunks
+        // Chunk 1 has 3 bytes (1 full sample + high byte of sample 2)
+        // Chunk 2 has 3 bytes (low byte of sample 2 + 1 full sample)
+        source.push_pcm_bytes(&[0x01, 0x00, 0x02]);
+        source.push_pcm_bytes(&[0x00, 0xFE, 0xFF]);
 
         let buffer = source.stop().expect("stop");
         assert_eq!(buffer.samples, vec![1, 2, -2]);

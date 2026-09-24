@@ -7,9 +7,9 @@ Update the Android Voice IME client and native JNI bridge to record the user's c
 
 **Status:** ready-for-agent
 
-- [ ] The Android JNI bridge captures audio continuously from the live microphone stream without dropping trailing audio buffers upon session termination.
-- [ ] Stopping a session returns the complete transcribed text of the entire turn in a single response.
-- [ ] The Voice IME commits the transcribed text into the focused input field in one atomic operation via Android's input connection.
-- [ ] The active cursor position updates cleanly to the end of the newly committed text without oscillation or screen flicker.
-- [ ] If network connection fails, the user can tap an inline retry button to re-send the preserved session audio buffer without having to re-speak.
-- [ ] Hermetic unit tests in the Android test suite verify end-to-end recording, stopping, text commitment, and retry behavior using mock bridge delegates.
+- [x] The Android JNI bridge captures audio continuously from the live microphone stream without dropping trailing audio buffers upon session termination.
+- [x] Stopping a session returns the complete transcribed text of the entire turn in a single response.
+- [x] The Voice IME commits the transcribed text into the focused input field in one atomic operation via Android's input connection.
+- [x] The active cursor position updates cleanly to the end of the newly committed text without oscillation or screen flicker.
+- [x] If network connection fails, the user can tap an inline retry button to re-send the preserved session audio buffer without having to re-speak.
+- [x] Hermetic unit tests in the Android test suite verify end-to-end recording, stopping, text commitment, and retry behavior using mock bridge delegates.

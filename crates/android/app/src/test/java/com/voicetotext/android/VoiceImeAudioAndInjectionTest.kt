@@ -17,6 +17,7 @@ class FakeAudioCaptureRecorder : AudioCaptureRecorder {
     var capturing = false
     var listener: AudioCaptureListener? = null
     var shouldFailStart = false
+    var trailingChunkToFlushOnStop: ByteArray? = null
 
     override fun startCapture(listener: AudioCaptureListener): Boolean {
         if (shouldFailStart) {
@@ -29,6 +30,9 @@ class FakeAudioCaptureRecorder : AudioCaptureRecorder {
     }
 
     override fun stopCapture() {
+        trailingChunkToFlushOnStop?.let { chunk ->
+            listener?.onPcmChunk(chunk)
+        }
         capturing = false
         listener = null
     }
@@ -153,6 +157,11 @@ class VoiceImeAudioAndInjectionTest {
         var committedText: String? = null
         var cursorPosition: Int = -1
         var requestedCursorUpdates: Int = -1
+        var beginBatchEditCount: Int = 0
+        var endBatchEditCount: Int = 0
+        var finishComposingTextCalled: Boolean = false
+        var wasInBatchDuringCommit: Boolean = false
+        val callOrder = mutableListOf<String>()
 
         val instance: android.view.inputmethod.InputConnection = java.lang.reflect.Proxy.newProxyInstance(
             android.view.inputmethod.InputConnection::class.java.classLoader,
@@ -162,19 +171,37 @@ class VoiceImeAudioAndInjectionTest {
 
         override fun invoke(proxy: Any?, method: java.lang.reflect.Method, args: Array<out Any>?): Any? {
             return when (method.name) {
+                "beginBatchEdit" -> {
+                    beginBatchEditCount++
+                    callOrder.add("beginBatchEdit")
+                    true
+                }
+                "endBatchEdit" -> {
+                    endBatchEditCount++
+                    callOrder.add("endBatchEdit")
+                    true
+                }
+                "finishComposingText" -> {
+                    finishComposingTextCalled = true
+                    callOrder.add("finishComposingText")
+                    true
+                }
                 "commitText" -> {
+                    wasInBatchDuringCommit = (beginBatchEditCount > endBatchEditCount)
                     committedText = args?.get(0)?.toString()
                     cursorPosition = (args?.get(1) as? Int) ?: 0
+                    callOrder.add("commitText")
                     true
                 }
                 "requestCursorUpdates" -> {
                     requestedCursorUpdates = (args?.get(0) as? Int) ?: 0
+                    callOrder.add("requestCursorUpdates")
                     true
                 }
                 "equals" -> proxy === args?.get(0)
                 "hashCode" -> 1
                 "toString" -> "FakeInputConnection"
-                else -> null
+                else -> true
             }
         }
     }
@@ -191,6 +218,14 @@ class VoiceImeAudioAndInjectionTest {
         assertEquals(sampleVietnamese, fakeIc.committedText)
         assertEquals(1, fakeIc.cursorPosition)
         assertEquals(android.view.inputmethod.InputConnection.CURSOR_UPDATE_IMMEDIATE, fakeIc.requestedCursorUpdates)
+        assertTrue("Text must be committed inside batch edit block", fakeIc.wasInBatchDuringCommit)
+        assertEquals(1, fakeIc.beginBatchEditCount)
+        assertEquals(1, fakeIc.endBatchEditCount)
+        assertTrue("Previous composing text must be finalized before commit", fakeIc.finishComposingTextCalled)
+        assertEquals(
+            listOf("beginBatchEdit", "finishComposingText", "commitText", "endBatchEdit", "requestCursorUpdates"),
+            fakeIc.callOrder
+        )
     }
 
     class TestVoiceInputMethodService : VoiceInputMethodService() {
@@ -299,5 +334,144 @@ class VoiceImeAudioAndInjectionTest {
         // Subsequent tap immediately initiates StartSession normally without retry lock
         val nextAction = stateMachine.onDown(System.currentTimeMillis() + 1000)
         assertEquals(TouchAction.StartSession, nextAction)
+    }
+
+    @Test
+    fun testTrailingChunkDrainedOnSessionStopIsPreservedInSession() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        val started = engine.startListening()
+        assertTrue(started.isSuccess)
+
+        val captureStarted = fakeRecorder.startCapture(object : AudioCaptureListener {
+            override fun onPcmChunk(chunk: ByteArray) {
+                engine.feedPcmChunk(chunk)
+            }
+
+            override fun onAmplitude(amplitude: Float) {}
+            override fun onError(errorMessage: String) {}
+        })
+        assertTrue(captureStarted)
+
+        // Stream initial speech chunk
+        val initialChunk = byteArrayOf(1, 2, 3, 4)
+        fakeRecorder.emitChunk(initialChunk)
+
+        // Set trailing chunk that will be flushed during stopCapture (e.g. final words right before button release)
+        val trailingChunk = byteArrayOf(5, 6, 7, 8)
+        fakeRecorder.trailingChunkToFlushOnStop = trailingChunk
+
+        // Stop capture: must flush the trailing chunk into listener before finalization
+        fakeRecorder.stopCapture()
+        assertFalse(fakeRecorder.isCapturing())
+
+        // Verify trailing chunk was received by the bridge
+        assertEquals(2, mockBridge.writtenBytes.size)
+        assertEquals(initialChunk, mockBridge.writtenBytes[0])
+        assertEquals(trailingChunk, mockBridge.writtenBytes[1])
+
+        // Stop and transcribe returns complete sentence without dropping trailing speech
+        val result = engine.stopAndTranscribe()
+        assertTrue(result.isSuccess)
+        assertEquals("Xin chào Việt Nam!", result.getOrNull())
+    }
+
+    @Test
+    fun testWholeTurnSingleResponseReturnsFullSentence() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        engine.startListening()
+
+        // Feed speech stream across an entire sentence turn
+        mockBridge.mockTranscript = "Hôm nay tôi muốn gửi một tin nhắn hoàn chỉnh bằng giọng nói."
+        val chunks = listOf(
+            byteArrayOf(10, 11, 12),
+            byteArrayOf(20, 21, 22),
+            byteArrayOf(30, 31, 32),
+            byteArrayOf(40, 41, 42)
+        )
+        for (chunk in chunks) {
+            engine.feedPcmChunk(chunk)
+        }
+
+        // Single response for the entire turn
+        val result = engine.stopAndTranscribe()
+        assertTrue(result.isSuccess)
+        assertEquals(
+            "Hôm nay tôi muốn gửi một tin nhắn hoàn chỉnh bằng giọng nói.",
+            result.getOrNull()
+        )
+        assertTrue(engine.state.value is EngineState.Success)
+        assertEquals(
+            "Hôm nay tôi muốn gửi một tin nhắn hoàn chỉnh bằng giọng nói.",
+            (engine.state.value as EngineState.Success).transcript
+        )
+    }
+
+    @Test
+    fun testAtomicBatchCommitPreventsCursorOscillationAndFlicker() {
+        val fakeIc = FakeInputConnection()
+        val complexVietnameseText = "Công nghệ nhận diện giọng nói tiếng Việt độ chính xác cao và mượt mà."
+
+        val service = VoiceInputMethodService()
+        val success = service.commitTextToInput(complexVietnameseText, fakeIc.instance)
+
+        assertTrue("commitTextToInput must return true on success", success)
+        assertEquals(complexVietnameseText, fakeIc.committedText)
+        assertEquals(1, fakeIc.cursorPosition)
+
+        // Strict verification of atomic batch edit lifecycle
+        assertTrue("Commit must occur strictly inside batch edit", fakeIc.wasInBatchDuringCommit)
+        assertEquals("beginBatchEdit must be matched by exactly one endBatchEdit", 1, fakeIc.beginBatchEditCount)
+        assertEquals("endBatchEdit must be called once", 1, fakeIc.endBatchEditCount)
+        assertTrue("finishComposingText must clear any composing state prior to commit", fakeIc.finishComposingTextCalled)
+
+        // Verify exact call order: beginBatchEdit -> finishComposingText -> commitText -> endBatchEdit -> requestCursorUpdates
+        assertEquals(
+            listOf(
+                "beginBatchEdit",
+                "finishComposingText",
+                "commitText",
+                "endBatchEdit",
+                "requestCursorUpdates"
+            ),
+            fakeIc.callOrder
+        )
+        assertEquals(
+            android.view.inputmethod.InputConnection.CURSOR_UPDATE_IMMEDIATE,
+            fakeIc.requestedCursorUpdates
+        )
+    }
+
+    @Test
+    fun testSequentialWholeTurnSessionsMaintainIsolatedAtomicCommits() = runTest(testDispatcher) {
+        val fakeIc = FakeInputConnection()
+        val service = VoiceInputMethodService()
+
+        engine.initialize("test_key", tempDir)
+
+        // Turn 1
+        mockBridge.mockTranscript = "Câu thứ nhất."
+        engine.startListening()
+        engine.feedPcmChunk(byteArrayOf(1, 2, 3))
+        val result1 = engine.stopAndTranscribe()
+        assertTrue(result1.isSuccess)
+        service.commitTextToInput(result1.getOrThrow(), fakeIc.instance)
+
+        assertEquals("Câu thứ nhất.", fakeIc.committedText)
+        assertEquals(1, fakeIc.cursorPosition)
+        assertEquals(1, fakeIc.beginBatchEditCount)
+        assertEquals(1, fakeIc.endBatchEditCount)
+
+        // Turn 2
+        mockBridge.mockTranscript = "Câu thứ hai tiếp theo."
+        engine.startListening()
+        engine.feedPcmChunk(byteArrayOf(4, 5, 6))
+        val result2 = engine.stopAndTranscribe()
+        assertTrue(result2.isSuccess)
+        service.commitTextToInput(result2.getOrThrow(), fakeIc.instance)
+
+        assertEquals("Câu thứ hai tiếp theo.", fakeIc.committedText)
+        assertEquals(1, fakeIc.cursorPosition)
+        assertEquals(2, fakeIc.beginBatchEditCount)
+        assertEquals(2, fakeIc.endBatchEditCount)
     }
 }

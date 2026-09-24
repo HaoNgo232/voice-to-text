@@ -107,7 +107,7 @@ class LiveAudioRecorder(
         recordingJob = CoroutineScope(ioDispatcher).launch {
             val buffer = ByteArray(1024) // ~32ms chunks at 16kHz mono 16-bit
             try {
-                while (isActive && isRunning.get()) {
+                while (isActive) {
                     val readBytes = record.read(buffer, 0, buffer.size)
                     if (readBytes > 0) {
                         val chunk = buffer.copyOf(readBytes)
@@ -121,6 +121,22 @@ class LiveAudioRecorder(
                             listener.onError("Thao tác ghi âm không hợp lệ")
                             break
                         }
+                    } else {
+                        break
+                    }
+                    if (!isRunning.get()) {
+                        break
+                    }
+                }
+                // Guaranteed drain: capture any remaining trailing samples in AudioRecord's buffer
+                val drainBuffer = ByteArray(1024)
+                while (true) {
+                    val readBytes = record.read(drainBuffer, 0, drainBuffer.size, AudioRecord.READ_NON_BLOCKING)
+                    if (readBytes > 0) {
+                        val chunk = drainBuffer.copyOf(readBytes)
+                        listener.onPcmChunk(chunk)
+                    } else {
+                        break
                     }
                 }
             } catch (e: Exception) {
@@ -136,31 +152,29 @@ class LiveAudioRecorder(
     }
 
     override fun stopCapture() {
-        if (!isRunning.get()) return
-        isRunning.set(false)
+        if (!isRunning.compareAndSet(true, false)) return
 
         audioRecord?.let { record ->
             try {
                 if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     record.stop()
                 }
-                // Drain any trailing samples remaining in AudioRecord's internal buffer
-                val drainBuffer = ByteArray(1024)
-                while (true) {
-                    val readBytes = record.read(drainBuffer, 0, drainBuffer.size, AudioRecord.READ_NON_BLOCKING)
-                    if (readBytes > 0) {
-                        val chunk = drainBuffer.copyOf(readBytes)
-                        activeListener?.onPcmChunk(chunk)
-                    } else {
-                        break
-                    }
-                }
             } catch (e: Exception) {
-                Log.w(TAG, "Lỗi khi xả bộ đệm âm thanh còn lại", e)
+                Log.w(TAG, "Lỗi khi dừng thiết bị thu âm", e)
             }
         }
 
-        recordingJob?.cancel()
+        // Wait for the background recording job to drain all remaining trailing samples
+        try {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(500L) {
+                    recordingJob?.join()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Lỗi khi chờ luồng thu âm kết thúc", e)
+        }
+
         recordingJob = null
         cleanupInternal()
         activeListener = null
