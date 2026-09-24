@@ -119,11 +119,6 @@ impl DictationEngine {
         Ok(audio)
     }
 
-    /// Alias for stop_session.
-    pub fn stop_recording(&mut self) -> Result<AudioBuffer, DictationError> {
-        self.stop_session()
-    }
-
     /// Primary trigger press action (Initiates recording or acts as toggle).
     pub fn trigger_press(&mut self) -> Result<(), DictationError> {
         self.start_session()
@@ -318,7 +313,7 @@ mod tests {
 
         // Cannot stop when not recording
         assert!(matches!(
-            engine.stop_recording(),
+            engine.stop_session(),
             Err(DictationError::NotRecording)
         ));
 
@@ -329,16 +324,16 @@ mod tests {
         ));
 
         // Start recording
-        assert!(engine.start_recording().is_ok());
+        assert!(engine.start_session().is_ok());
 
         // Cannot start again while recording
         assert!(matches!(
-            engine.start_recording(),
+            engine.start_session(),
             Err(DictationError::AlreadyRecording)
         ));
 
         // Stop recording
-        assert!(engine.stop_recording().is_ok());
+        assert!(engine.stop_session().is_ok());
     }
 
     #[tokio::test]

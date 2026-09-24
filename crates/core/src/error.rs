@@ -20,6 +20,9 @@ pub enum AudioError {
     #[error("FLAC encoding error: {0}")]
     FlacEncodeError(String),
 
+    #[error("FLAC decoding error: {0}")]
+    FlacDecodeError(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

@@ -67,8 +67,8 @@ export const DictationPill: React.FC<DictationPillProps> = ({
       subcontent = transcriptSnippet
         ? `${transcriptSnippet} • ${latencyMs ? `${latencyMs}ms` : 'sub-300ms'}`
         : latencyMs
-        ? `${latencyMs}ms latency`
-        : 'sub-300ms latency';
+        ? `độ trễ ${latencyMs}ms`
+        : 'độ trễ dưới 300ms';
       break;
 
     case 'Error':

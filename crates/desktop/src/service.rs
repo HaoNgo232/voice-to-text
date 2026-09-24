@@ -209,7 +209,7 @@ impl DesktopService {
         self.emit_state(&DictationState::Transcribing).await;
         let start_transcribe = Instant::now();
         let mut engine = self.engine.lock().await;
-        match engine.trigger_release().await {
+        match engine.stop_and_transcribe().await {
             Ok(text) => {
                 let latency_ms = start_transcribe.elapsed().as_millis() as u64;
                 info!("Explicit stop: Transcription and injection succeeded in {latency_ms}ms: '{text}'");
@@ -272,7 +272,7 @@ impl DesktopService {
             ActivationAction::StartSession => {
                 info!("Global hotkey triggered: starting audio capture for dictation session");
                 let mut engine = self.engine.lock().await;
-                if let Err(err) = engine.trigger_press() {
+                if let Err(err) = engine.start_session() {
                     error!("Failed to start dictation session: {err}");
                     let mut sm = self.state_machine.lock().await;
                     sm.reset();
@@ -291,7 +291,7 @@ impl DesktopService {
                 self.emit_state(&DictationState::Transcribing).await;
                 let start_transcribe = Instant::now();
                 let mut engine = self.engine.lock().await;
-                match engine.trigger_release().await {
+                match engine.stop_and_transcribe().await {
                     Ok(text) => {
                         let latency_ms = start_transcribe.elapsed().as_millis() as u64;
                         info!("Transcription and injection succeeded in {latency_ms}ms: '{text}'");

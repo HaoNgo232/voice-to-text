@@ -224,6 +224,73 @@ impl AudioBuffer {
         std::fs::write(path, wav_bytes)?;
         Ok(())
     }
+
+    /// Parses an in-memory FLAC byte slice into an `AudioBuffer`.
+    pub fn from_flac_bytes(bytes: &[u8]) -> Result<Self, AudioError> {
+        let cursor = Cursor::new(bytes);
+        let mut reader = claxon::FlacReader::new(cursor)
+            .map_err(|e| AudioError::FlacDecodeError(e.to_string()))?;
+
+        let streaminfo = reader.streaminfo();
+        let samples: Result<Vec<i16>, _> = reader.samples().map(|s| s.map(|v| v as i16)).collect();
+        let samples = samples.map_err(|e| AudioError::FlacDecodeError(e.to_string()))?;
+
+        Ok(Self {
+            sample_rate: streaminfo.sample_rate,
+            channels: streaminfo.channels as u16,
+            samples,
+        })
+    }
+
+    /// Reads and decodes a FLAC file from the filesystem.
+    pub fn from_flac_file<P: AsRef<Path>>(path: P) -> Result<Self, AudioError> {
+        let mut reader = claxon::FlacReader::open(path)
+            .map_err(|e| AudioError::FlacDecodeError(e.to_string()))?;
+
+        let streaminfo = reader.streaminfo();
+        let samples: Result<Vec<i16>, _> = reader.samples().map(|s| s.map(|v| v as i16)).collect();
+        let samples = samples.map_err(|e| AudioError::FlacDecodeError(e.to_string()))?;
+
+        Ok(Self {
+            sample_rate: streaminfo.sample_rate,
+            channels: streaminfo.channels as u16,
+            samples,
+        })
+    }
+
+    /// Reads and decodes an audio file (.wav or .flac) based on file extension or content.
+    pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, AudioError> {
+        let p = path.as_ref();
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+
+        match ext.as_str() {
+            "flac" => Self::from_flac_file(p),
+            "wav" => Self::from_wav_file(p),
+            _ => {
+                if let Ok(buf) = Self::from_wav_file(p) {
+                    Ok(buf)
+                } else if let Ok(buf) = Self::from_flac_file(p) {
+                    Ok(buf)
+                } else {
+                    Err(AudioError::UnsupportedFormat(format!(
+                        "Unsupported audio format for file: {}",
+                        p.display()
+                    )))
+                }
+            }
+        }
+    }
+
+    /// Saves the current audio buffer as a FLAC file.
+    pub fn save_flac_file<P: AsRef<Path>>(&self, path: P) -> Result<(), AudioError> {
+        let flac_bytes = self.to_flac_bytes()?;
+        std::fs::write(path, flac_bytes)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -522,5 +589,36 @@ mod tests {
             wav_len,
             flac_len
         );
+    }
+
+    #[test]
+    fn test_from_flac_bytes_and_file_roundtrip() {
+        let samples: Vec<i16> = (0..16000)
+            .map(|i| ((i as f32 * 0.1).sin() * 16000.0) as i16)
+            .collect();
+        let original = AudioBuffer::new(16000, 1, samples);
+
+        let flac_bytes = original.to_flac_bytes().expect("encode flac");
+        let decoded = AudioBuffer::from_flac_bytes(&flac_bytes).expect("decode flac bytes");
+        assert_eq!(decoded.sample_rate, original.sample_rate);
+        assert_eq!(decoded.channels, original.channels);
+        assert_eq!(decoded.samples, original.samples);
+
+        // Test save_flac_file and from_flac_file / from_file
+        let temp_dir = tempfile::tempdir().expect("tempdir");
+        let flac_path = temp_dir.path().join("test.flac");
+        let wav_path = temp_dir.path().join("test.wav");
+
+        original.save_flac_file(&flac_path).expect("save flac file");
+        original.save_wav_file(&wav_path).expect("save wav file");
+
+        let loaded_flac = AudioBuffer::from_flac_file(&flac_path).expect("load flac file");
+        assert_eq!(loaded_flac, original);
+
+        let loaded_generic_flac = AudioBuffer::from_file(&flac_path).expect("generic load flac");
+        assert_eq!(loaded_generic_flac, original);
+
+        let loaded_generic_wav = AudioBuffer::from_file(&wav_path).expect("generic load wav");
+        assert_eq!(loaded_generic_wav, original);
     }
 }

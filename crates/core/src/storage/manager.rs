@@ -103,9 +103,7 @@ impl StorageManager {
         self.audio_storage.latest_cached_audio()
     }
 
-    #[deprecated(
-        note = "use latest_cached_audio instead to adhere to CONTEXT.md domain terminology"
-    )]
+    /// Synced alias for latest_cached_audio adhering to CONTEXT.md domain terminology.
     pub fn latest_audio_file(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
         self.latest_cached_audio()
     }
@@ -193,5 +191,33 @@ mod tests {
         assert_eq!(hist_after[0].audio_file_path, None);
         assert_eq!(hist_after[1].transcript_text, "Đoạn 2");
         assert_eq!(hist_after[1].audio_file_path, None);
+    }
+
+    #[test]
+    fn test_storage_manager_load_audio_wav_and_flac() {
+        let dir = tempdir().expect("tempdir");
+        let manager = StorageManager::new(dir.path()).expect("new manager");
+
+        // 16kHz mono audio with 16000 samples
+        let samples: Vec<i16> = (0..16000)
+            .map(|i| ((i as f32 * 0.05).sin() * 15000.0) as i16)
+            .collect();
+        let expected_buffer = AudioBuffer::new(16000, 1, samples);
+
+        let wav_path = dir.path().join("session_test.wav");
+        expected_buffer.save_wav_file(&wav_path).expect("save wav");
+
+        let flac_path = dir.path().join("session_test.flac");
+        expected_buffer
+            .save_flac_file(&flac_path)
+            .expect("save flac");
+
+        // Load WAV via StorageManager
+        let loaded_wav = manager.load_audio(&wav_path).expect("load wav");
+        assert_eq!(loaded_wav, expected_buffer);
+
+        // Load FLAC via StorageManager
+        let loaded_flac = manager.load_audio(&flac_path).expect("load flac");
+        assert_eq!(loaded_flac, expected_buffer);
     }
 }

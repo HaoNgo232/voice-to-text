@@ -283,9 +283,8 @@ impl SpeechRecognizer for GroqWhisperAdapter {
             form = form.text("prompt", prompt.clone());
         }
 
-        if let Some(temp) = self.config.temperature {
-            form = form.text("temperature", temp.to_string());
-        }
+        let temp = self.config.temperature.unwrap_or(0.0);
+        form = form.text("temperature", temp.to_string());
 
         let response = self
             .client

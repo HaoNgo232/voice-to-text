@@ -61,7 +61,7 @@ impl AudioBufferStorage {
 
     /// Loads an audio buffer from the given file path.
     pub fn load_audio(&self, path: impl AsRef<Path>) -> Result<AudioBuffer, StorageError> {
-        let buffer = AudioBuffer::from_wav_file(path)?;
+        let buffer = AudioBuffer::from_file(path)?;
         Ok(buffer)
     }
 
@@ -151,9 +151,7 @@ impl AudioBufferStorage {
         }
     }
 
-    #[deprecated(
-        note = "use latest_cached_audio instead to adhere to CONTEXT.md domain terminology"
-    )]
+    /// Synced alias for latest_cached_audio adhering to CONTEXT.md domain terminology.
     pub fn latest_audio_file(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
         self.latest_cached_audio()
     }

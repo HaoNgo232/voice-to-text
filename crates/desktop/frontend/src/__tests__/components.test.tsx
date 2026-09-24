@@ -70,7 +70,7 @@ describe('Frontend Components Unit Tests', () => {
       const pill = container.querySelector('.dictation-pill');
       expect(pill).toHaveClass('state-success');
       expect(screen.getByText('Đã chèn văn bản!')).toBeInTheDocument();
-      expect(screen.getByText('280ms latency')).toBeInTheDocument();
+      expect(screen.getByText('độ trễ 280ms')).toBeInTheDocument();
     });
 
     it('renders state-success with transcript snippet and latency', () => {

@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use jni::objects::{JByteArray, JClass, JString};
@@ -7,19 +6,18 @@ use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use tracing::{error, info};
 
-use crate::audio::{AudioBuffer, AudioSource};
+use crate::audio::{AudioBuffer, AudioSource, DynamicAudioSource};
 use crate::engine::DictationEngine;
 use crate::error::AudioError;
 use crate::recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer};
 
 /// In-memory audio source fed by Android's `AudioRecord` streaming PCM samples.
+/// Wraps `DynamicAudioSource` to manage sample buffers and recording state,
+/// while providing odd-length byte alignment resilience for streaming JNI buffers.
 #[derive(Clone)]
 pub struct AndroidAudioSource {
-    samples: Arc<Mutex<Vec<i16>>>,
+    inner: DynamicAudioSource,
     pending_byte: Arc<Mutex<Option<u8>>>,
-    is_recording: Arc<AtomicBool>,
-    sample_rate: u32,
-    channels: u16,
 }
 
 impl Default for AndroidAudioSource {
@@ -30,22 +28,13 @@ impl Default for AndroidAudioSource {
 
 impl AndroidAudioSource {
     pub fn new() -> Self {
-        Self {
-            samples: Arc::new(Mutex::new(Vec::new())),
-            pending_byte: Arc::new(Mutex::new(None)),
-            is_recording: Arc::new(AtomicBool::new(false)),
-            sample_rate: 16000,
-            channels: 1,
-        }
+        Self::with_format(16000, 1)
     }
 
     pub fn with_format(sample_rate: u32, channels: u16) -> Self {
         Self {
-            samples: Arc::new(Mutex::new(Vec::new())),
+            inner: DynamicAudioSource::new(sample_rate, channels),
             pending_byte: Arc::new(Mutex::new(None)),
-            is_recording: Arc::new(AtomicBool::new(false)),
-            sample_rate,
-            channels,
         }
     }
 
@@ -57,17 +46,17 @@ impl AndroidAudioSource {
         if bytes.is_empty() {
             return;
         }
-        let mut samples = self.samples.lock().unwrap();
-        if !self.is_recording.load(Ordering::SeqCst) {
+        if !self.inner.is_recording() {
             return;
         }
 
         let mut pending = self.pending_byte.lock().unwrap();
         let mut offset = 0;
+        let mut new_samples = Vec::new();
 
         if let Some(prev) = pending.take() {
             let sample = i16::from_le_bytes([prev, bytes[0]]);
-            samples.push(sample);
+            new_samples.push(sample);
             offset = 1;
         }
 
@@ -79,53 +68,42 @@ impl AndroidAudioSource {
         }
 
         for chunk in chunks {
-            samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+            new_samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
         }
+
+        self.inner.push_samples(&new_samples);
     }
 
     /// Appends 16-bit audio samples directly.
     pub fn push_pcm_samples(&self, new_samples: &[i16]) {
-        let mut samples = self.samples.lock().unwrap();
-        if self.is_recording.load(Ordering::SeqCst) {
-            samples.extend_from_slice(new_samples);
-        }
+        self.inner.push_samples(new_samples);
     }
 
     /// Clears any buffered samples.
     pub fn clear(&self) {
-        self.samples.lock().unwrap().clear();
+        self.inner.clear();
         *self.pending_byte.lock().unwrap() = None;
     }
 
     /// Current count of buffered samples.
     pub fn sample_count(&self) -> usize {
-        self.samples.lock().unwrap().len()
+        self.inner.sample_count()
     }
 }
 
 impl AudioSource for AndroidAudioSource {
     fn start(&mut self) -> Result<(), AudioError> {
-        let mut samples = self.samples.lock().unwrap();
-        samples.clear();
         *self.pending_byte.lock().unwrap() = None;
-        self.is_recording.store(true, Ordering::SeqCst);
-        Ok(())
+        self.inner.start()
     }
 
     fn stop(&mut self) -> Result<AudioBuffer, AudioError> {
-        let mut lock = self.samples.lock().unwrap();
-        self.is_recording.store(false, Ordering::SeqCst);
         *self.pending_byte.lock().unwrap() = None;
-        let samples = std::mem::take(&mut *lock);
-        if samples.is_empty() {
-            return Err(AudioError::EmptyBuffer);
-        }
-        let raw = AudioBuffer::new(self.sample_rate, self.channels, samples);
-        Ok(raw.to_16k_mono())
+        self.inner.stop()
     }
 
     fn is_recording(&self) -> bool {
-        self.is_recording.load(Ordering::SeqCst)
+        self.inner.is_recording()
     }
 }
 
