@@ -30,12 +30,12 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// - **http1_only**: disables HTTP/2 to avoid the 65535-byte flow-control window
 ///   that stalls large multipart uploads on high-packet-loss networks (PPPoE MTU 1492).
 /// - Explicit timeouts prevent silent hangs on flaky Wi-Fi.
-fn build_groq_client() -> Client {
+fn build_groq_client(config: &GroqConfig) -> Client {
     ClientBuilder::new()
         .http1_only()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .tcp_keepalive(TCP_KEEPALIVE)
+        .connect_timeout(config.connect_timeout)
+        .timeout(config.request_timeout)
+        .tcp_keepalive(config.tcp_keepalive)
         .build()
         .expect("failed to build Groq HTTP client")
 }
@@ -49,6 +49,9 @@ pub struct GroqConfig {
     pub language: Option<String>,
     pub prompt: Option<String>,
     pub temperature: Option<f32>,
+    pub connect_timeout: Duration,
+    pub request_timeout: Duration,
+    pub tcp_keepalive: Duration,
 }
 
 impl GroqConfig {
@@ -63,6 +66,9 @@ impl GroqConfig {
                     .to_string(),
             ),
             temperature: Some(0.0),
+            connect_timeout: CONNECT_TIMEOUT,
+            request_timeout: REQUEST_TIMEOUT,
+            tcp_keepalive: TCP_KEEPALIVE,
         }
     }
 
@@ -86,6 +92,31 @@ impl GroqConfig {
 
     pub fn with_model(mut self, model: impl Into<String>) -> Self {
         self.model = model.into();
+        self
+    }
+
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = endpoint.into();
+        self
+    }
+
+    pub fn with_temperature(mut self, temperature: f32) -> Self {
+        self.temperature = Some(temperature);
+        self
+    }
+
+    pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
+        self.request_timeout = timeout;
+        self
+    }
+
+    pub fn with_tcp_keepalive(mut self, keepalive: Duration) -> Self {
+        self.tcp_keepalive = keepalive;
         self
     }
 }
@@ -113,10 +144,12 @@ pub struct GroqWhisperAdapter {
 
 impl GroqWhisperAdapter {
     pub fn new(config: GroqConfig) -> Self {
-        Self {
-            config,
-            client: build_groq_client(),
-        }
+        let client = build_groq_client(&config);
+        Self { config, client }
+    }
+
+    pub fn config(&self) -> &GroqConfig {
+        &self.config
     }
 
     pub fn from_env() -> Result<Self, RecognizerError> {
@@ -126,6 +159,43 @@ impl GroqWhisperAdapter {
 
     pub fn with_api_key(api_key: impl Into<String>) -> Self {
         Self::new(GroqConfig::new(api_key))
+    }
+
+    /// Prepares the audio payload for upload, preferring FLAC (lossless, 40-60% smaller)
+    /// and falling back to standard WAV only if FLAC encoding fails.
+    /// Returns `(bytes, filename, mime_type)`.
+    pub fn prepare_audio_payload(
+        audio: &AudioBuffer,
+    ) -> Result<(Vec<u8>, &'static str, &'static str), RecognizerError> {
+        Self::prepare_audio_payload_with_encoder(audio, |b| b.to_flac_bytes())
+    }
+
+    /// Internal helper allowing custom FLAC encoder for testing fallback paths.
+    pub fn prepare_audio_payload_with_encoder<F>(
+        audio: &AudioBuffer,
+        flac_encoder: F,
+    ) -> Result<(Vec<u8>, &'static str, &'static str), RecognizerError>
+    where
+        F: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
+    {
+        if audio.is_empty() {
+            return Err(RecognizerError::SerializationError(
+                "Audio buffer is empty".to_string(),
+            ));
+        }
+
+        let normalized = audio.to_16k_mono();
+
+        match flac_encoder(&normalized) {
+            Ok(flac) => Ok((flac, "audio.flac", "audio/flac")),
+            Err(e) => {
+                warn!("FLAC encoding failed ({e}), falling back to WAV");
+                let wav = normalized
+                    .to_wav_bytes()
+                    .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+                Ok((wav, "audio.wav", "audio/wav"))
+            }
+        }
     }
 
     /// Tests connectivity and API key validity against Groq Cloud API.
@@ -173,20 +243,7 @@ impl GroqWhisperAdapter {
 #[async_trait]
 impl SpeechRecognizer for GroqWhisperAdapter {
     async fn transcribe(&self, audio: &AudioBuffer) -> Result<String, RecognizerError> {
-        let normalized = audio.to_16k_mono();
-
-        // Prefer FLAC (lossless, 40-60% smaller than WAV) to reduce upload payload
-        // and avoid HTTP/2 flow-control stalls. Fall back to WAV if encoding fails.
-        let (audio_bytes, filename, mime) = match normalized.to_flac_bytes() {
-            Ok(flac) => (flac, "audio.flac", "audio/flac"),
-            Err(e) => {
-                warn!("FLAC encoding failed ({e}), falling back to WAV");
-                let wav = normalized
-                    .to_wav_bytes()
-                    .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
-                (wav, "audio.wav", "audio/wav")
-            }
-        };
+        let (audio_bytes, filename, mime) = Self::prepare_audio_payload(audio)?;
 
         let audio_part = Part::bytes(audio_bytes)
             .file_name(filename)
@@ -246,5 +303,237 @@ impl SpeechRecognizer for GroqWhisperAdapter {
             .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
 
         Ok(parsed.text.trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn test_groq_config_defaults() {
+        let config = GroqConfig::new("test_api_key");
+        assert_eq!(config.api_key, "test_api_key");
+        assert_eq!(config.model, DEFAULT_GROQ_MODEL);
+        assert_eq!(config.model, "whisper-large-v3-turbo");
+        assert_eq!(config.endpoint, GROQ_API_URL);
+        assert_eq!(config.language, Some("vi".to_string()));
+        assert_eq!(config.temperature, Some(0.0));
+        assert!(config.prompt.is_some());
+        let prompt = config.prompt.as_ref().unwrap();
+        assert!(prompt.contains("tiếng Việt"));
+        assert!(prompt.contains("software"));
+        assert_eq!(config.connect_timeout, Duration::from_secs(15));
+        assert_eq!(config.request_timeout, Duration::from_secs(120));
+        assert_eq!(config.tcp_keepalive, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn test_groq_config_builders() {
+        let config = GroqConfig::new("key")
+            .with_model("custom-model")
+            .with_endpoint("https://custom.endpoint/v1")
+            .with_language("en")
+            .with_prompt("Custom prompt")
+            .with_temperature(0.5)
+            .with_connect_timeout(Duration::from_secs(5))
+            .with_request_timeout(Duration::from_secs(45))
+            .with_tcp_keepalive(Duration::from_secs(10));
+
+        assert_eq!(config.model, "custom-model");
+        assert_eq!(config.endpoint, "https://custom.endpoint/v1");
+        assert_eq!(config.language, Some("en".to_string()));
+        assert_eq!(config.prompt, Some("Custom prompt".to_string()));
+        assert_eq!(config.temperature, Some(0.5));
+        assert_eq!(config.connect_timeout, Duration::from_secs(5));
+        assert_eq!(config.request_timeout, Duration::from_secs(45));
+        assert_eq!(config.tcp_keepalive, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn test_prepare_audio_payload_prefers_flac() {
+        // 16kHz mono audio with 1600 samples (> 32 samples)
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let buf = AudioBuffer::new(16000, 1, samples);
+
+        let (bytes, filename, mime) =
+            GroqWhisperAdapter::prepare_audio_payload(&buf).expect("Payload prep should succeed");
+
+        assert_eq!(filename, "audio.flac");
+        assert_eq!(mime, "audio/flac");
+        assert!(bytes.len() > 4);
+        assert_eq!(&bytes[..4], b"fLaC", "Payload must be valid FLAC stream");
+    }
+
+    #[test]
+    fn test_prepare_audio_payload_falls_back_to_wav_when_flac_encoder_fails() {
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let buf = AudioBuffer::new(16000, 1, samples);
+
+        // Simulate FLAC failure using prepare_audio_payload_with_encoder
+        let (bytes, filename, mime) =
+            GroqWhisperAdapter::prepare_audio_payload_with_encoder(&buf, |_| {
+                Err(crate::error::AudioError::FlacEncodeError(
+                    "Simulated FLAC fail".into(),
+                ))
+            })
+            .expect("Fallback to WAV must succeed");
+
+        assert_eq!(filename, "audio.wav");
+        assert_eq!(mime, "audio/wav");
+        assert!(bytes.len() > 4);
+        assert_eq!(&bytes[..4], b"RIFF", "Fallback payload must be valid WAV");
+
+        let decoded = AudioBuffer::from_wav_bytes(&bytes).expect("Decoded WAV");
+        assert_eq!(decoded.samples, buf.samples);
+    }
+
+    #[test]
+    fn test_prepare_audio_payload_falls_back_to_wav_when_buffer_too_short_for_flac() {
+        // 20 samples is < 32 (FLAC min), but valid for WAV
+        let samples: Vec<i16> = (0..20).map(|i| (i as i16) * 100).collect();
+        let buf = AudioBuffer::new(16000, 1, samples);
+
+        let (bytes, filename, mime) =
+            GroqWhisperAdapter::prepare_audio_payload(&buf).expect("Payload prep should succeed");
+
+        assert_eq!(filename, "audio.wav");
+        assert_eq!(mime, "audio/wav");
+        assert_eq!(&bytes[..4], b"RIFF");
+        let decoded = AudioBuffer::from_wav_bytes(&bytes).expect("Decoded WAV");
+        assert_eq!(decoded.samples, buf.samples);
+    }
+
+    #[test]
+    fn test_prepare_audio_payload_empty_buffer_fails() {
+        let buf = AudioBuffer::empty();
+        let err = GroqWhisperAdapter::prepare_audio_payload(&buf).unwrap_err();
+        assert!(matches!(err, RecognizerError::SerializationError(_)));
+    }
+
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
+        let mut data = Vec::new();
+        let mut buf = [0u8; 4096];
+        let mut content_length = None;
+        let mut header_len = None;
+
+        loop {
+            let n = socket.read(&mut buf).await.expect("socket read");
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&buf[..n]);
+
+            if header_len.is_none() {
+                if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let h_len = pos + 4;
+                    header_len = Some(h_len);
+                    let headers_str = String::from_utf8_lossy(&data[..h_len]);
+                    for line in headers_str.lines() {
+                        let lower = line.to_ascii_lowercase();
+                        if lower.starts_with("content-length:") {
+                            let len_str = line["content-length:".len()..].trim();
+                            if let Ok(cl) = len_str.parse::<usize>() {
+                                content_length = Some(cl);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let (Some(h_len), Some(cl)) = (header_len, content_length) {
+                if data.len() >= h_len + cl {
+                    break;
+                }
+            }
+        }
+
+        String::from_utf8_lossy(&data).to_string()
+    }
+
+    #[tokio::test]
+    async fn test_groq_whisper_adapter_transcribe_with_mock_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let req_str = read_http_request(&mut socket).await;
+
+            // Assert headers and multipart form content
+            assert!(req_str.contains("POST /v1/audio/transcriptions HTTP/1.1"));
+            assert!(req_str.contains("authorization: Bearer test_secret_key"));
+            assert!(req_str.contains("name=\"model\"\r\n\r\nwhisper-large-v3-turbo"));
+            assert!(req_str.contains("name=\"temperature\"\r\n\r\n0"));
+            assert!(req_str.contains("name=\"language\"\r\n\r\nvi"));
+            assert!(req_str.contains("filename=\"audio.flac\""));
+            assert!(req_str.contains("Content-Type: audio/flac"));
+
+            let body = r#"{"text": "Xin chào đây là bản dịch từ Groq Whisper"}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.flush().await.unwrap();
+        });
+
+        let config = GroqConfig::new("test_secret_key")
+            .with_endpoint(format!("http://{addr}/v1/audio/transcriptions"))
+            .with_request_timeout(Duration::from_secs(5));
+
+        let adapter = GroqWhisperAdapter::new(config);
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let audio = AudioBuffer::new(16000, 1, samples);
+
+        let result = adapter
+            .transcribe(&audio)
+            .await
+            .expect("transcribe success");
+        assert_eq!(result, "Xin chào đây là bản dịch từ Groq Whisper");
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_groq_whisper_adapter_api_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut socket).await;
+
+            let body = r#"{"error": {"message": "Invalid API Key provided"}}"#;
+            let response = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.flush().await.unwrap();
+        });
+
+        let config = GroqConfig::new("bad_key")
+            .with_endpoint(format!("http://{addr}/v1/audio/transcriptions"))
+            .with_request_timeout(Duration::from_secs(5));
+
+        let adapter = GroqWhisperAdapter::new(config);
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let audio = AudioBuffer::new(16000, 1, samples);
+
+        let err = adapter.transcribe(&audio).await.unwrap_err();
+        match err {
+            RecognizerError::ApiError { status, message } => {
+                assert_eq!(status, 401);
+                assert_eq!(message, "Invalid API Key provided");
+            }
+            other => panic!("Expected ApiError, got {other:?}"),
+        }
+
+        server.await.unwrap();
     }
 }

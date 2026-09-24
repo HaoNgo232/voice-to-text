@@ -7,9 +7,9 @@ Integrate on-device lossless audio compression using pure Rust into the core aud
 
 **Status:** ready-for-agent
 
-- [ ] Audio buffers can be converted to valid lossless FLAC byte streams in pure Rust without external C library dependencies.
-- [ ] FLAC encoding reduces typical speech audio payload size by at least 40% to 60% compared to uncompressed PCM WAV.
-- [ ] The speech recognition client transmits audio using the FLAC format, falling back to standard WAV only if encoding fails.
-- [ ] The speech recognition client sets decoding temperature to 0.0 and applies contextual Vietnamese vocabulary prompts to prevent hallucination during pauses.
-- [ ] Request timeout and transport settings are configured to prevent socket stalls and silent drops on slow mobile connections.
-- [ ] Hermetic unit tests verify that FLAC encoding produces decodable audio bit-for-bit equivalent to the source PCM samples.
+- [x] Audio buffers can be converted to valid lossless FLAC byte streams in pure Rust without external C library dependencies.
+- [x] FLAC encoding reduces typical speech audio payload size by at least 40% to 60% compared to uncompressed PCM WAV.
+- [x] The speech recognition client transmits audio using the FLAC format, falling back to standard WAV only if encoding fails.
+- [x] The speech recognition client sets decoding temperature to 0.0 and applies contextual Vietnamese vocabulary prompts to prevent hallucination during pauses.
+- [x] Request timeout and transport settings are configured to prevent socket stalls and silent drops on slow mobile connections.
+- [x] Hermetic unit tests verify that FLAC encoding produces decodable audio bit-for-bit equivalent to the source PCM samples.

@@ -120,12 +120,52 @@ impl AudioBuffer {
             return Err(AudioError::EmptyBuffer);
         }
 
+        if self.channels == 0 || self.sample_rate == 0 {
+            return Err(AudioError::UnsupportedFormat(
+                "Invalid channels or sample rate".to_string(),
+            ));
+        }
+
+        if !self.samples.len().is_multiple_of(self.channels as usize) {
+            return Err(AudioError::UnsupportedFormat(
+                "Sample count is not a multiple of channel count".to_string(),
+            ));
+        }
+
+        let total_frames = self.samples.len() / self.channels as usize;
+        if total_frames < 32 {
+            return Err(AudioError::FlacEncodeError(
+                "Audio buffer has fewer than 32 frames (FLAC minimum block size is 32)".to_string(),
+            ));
+        }
+
+        // FLAC encoder requires every frame block size to be in [32, 65535].
+        // If total_frames <= FLAC_BLOCK_SIZE, encode as a single frame of size total_frames.
+        // Otherwise, adjust block_size <= FLAC_BLOCK_SIZE so the final block also has >= 32 frames.
+        let block_size = if total_frames <= FLAC_BLOCK_SIZE {
+            total_frames
+        } else {
+            let mut bs = FLAC_BLOCK_SIZE;
+            while bs >= 32 {
+                let rem = total_frames % bs;
+                if rem == 0 || rem >= 32 {
+                    break;
+                }
+                bs -= 1;
+            }
+            if bs < 32 {
+                32
+            } else {
+                bs
+            }
+        };
+
         // flacenc requires i32 samples; sign-extend i16 samples.
         let samples_i32: Vec<i32> = self.samples.iter().map(|&s| s as i32).collect();
 
         let config = FlacEncoder::default()
             .into_verified()
-            .map_err(|(_, e)| AudioError::WavEncodeError(format!("FLAC config error: {e}")))?;
+            .map_err(|(_, e)| AudioError::FlacEncodeError(format!("FLAC config error: {e}")))?;
 
         let source = MemSource::from_samples(
             &samples_i32,
@@ -134,13 +174,13 @@ impl AudioBuffer {
             self.sample_rate as usize,
         );
 
-        let stream = flacenc::encode_with_fixed_block_size(&config, source, FLAC_BLOCK_SIZE)
-            .map_err(|e| AudioError::WavEncodeError(format!("FLAC encode error: {e}")))?;
+        let stream = flacenc::encode_with_fixed_block_size(&config, source, block_size)
+            .map_err(|e| AudioError::FlacEncodeError(format!("FLAC encode error: {e}")))?;
 
         let mut sink = ByteSink::new();
         stream
             .write(&mut sink)
-            .map_err(|e| AudioError::WavEncodeError(format!("FLAC write error: {e}")))?;
+            .map_err(|e| AudioError::FlacEncodeError(format!("FLAC write error: {e}")))?;
 
         Ok(sink.as_slice().to_vec())
     }
@@ -254,19 +294,173 @@ mod tests {
     }
 
     #[test]
-    fn test_to_flac_bytes_roundtrip_wav_equivalent() {
-        // FLAC is lossless: WAV bytes encode from the same samples should represent the same audio
-        let samples: Vec<i16> = (0..4096).map(|i| (i as i16).wrapping_mul(7)).collect();
-        let buf = AudioBuffer::new(16000, 1, samples.clone());
+    fn test_to_flac_bytes_invalid_format_returns_error() {
+        let buf_zero_rate = AudioBuffer::new(0, 1, vec![100, 200, 300]);
+        assert!(matches!(
+            buf_zero_rate.to_flac_bytes(),
+            Err(AudioError::UnsupportedFormat(_))
+        ));
 
-        // Both should succeed and WAV decoded back should match original samples
-        let wav = buf.to_wav_bytes().expect("WAV encode");
-        let _flac = buf.to_flac_bytes().expect("FLAC encode");
+        let buf_zero_ch = AudioBuffer::new(16000, 0, vec![100, 200, 300]);
+        assert!(matches!(
+            buf_zero_ch.to_flac_bytes(),
+            Err(AudioError::UnsupportedFormat(_))
+        ));
 
-        let decoded = AudioBuffer::from_wav_bytes(&wav).expect("WAV decode");
+        let buf_odd_samples = AudioBuffer::new(16000, 2, vec![100, 200, 300]);
+        assert!(matches!(
+            buf_odd_samples.to_flac_bytes(),
+            Err(AudioError::UnsupportedFormat(_))
+        ));
+    }
+
+    #[test]
+    fn test_to_flac_bytes_fewer_than_32_samples_returns_error() {
+        // FLAC encoder minimum block size is 32 samples
+        let buf_too_short = AudioBuffer::new(16000, 1, vec![42i16; 31]);
+        assert!(matches!(
+            buf_too_short.to_flac_bytes(),
+            Err(AudioError::FlacEncodeError(_))
+        ));
+    }
+
+    #[test]
+    fn test_to_flac_bytes_bit_for_bit_identical_roundtrip() {
+        // Test multiple waveforms and boundary sizes
+        let test_cases: Vec<(&str, Vec<i16>)> = vec![
+            (
+                "minimum_32_samples",
+                (0..32).map(|i| (i as i16) * 100).collect(),
+            ),
+            ("silence", vec![0i16; 8192]),
+            (
+                "small_buffer_sub_block",
+                (0..100).map(|i| (i as i16).wrapping_mul(71)).collect(),
+            ),
+            (
+                "exact_block_size",
+                (0..4096).map(|i| (i as i16).wrapping_mul(17)).collect(),
+            ),
+            (
+                "block_size_plus_one",
+                (0..4097).map(|i| (i as i16).wrapping_mul(19)).collect(),
+            ),
+            (
+                "block_size_plus_31",
+                (0..4096 + 31)
+                    .map(|i| (i as i16).wrapping_mul(23))
+                    .collect(),
+            ),
+            (
+                "multi_block_sine_wave",
+                (0..16000)
+                    .map(|i| ((i as f32 * 0.05).sin() * 20000.0) as i16)
+                    .collect(),
+            ),
+            (
+                "extreme_values",
+                [
+                    i16::MIN,
+                    i16::MIN + 1,
+                    -1000,
+                    -1,
+                    0,
+                    1,
+                    1000,
+                    i16::MAX - 1,
+                    i16::MAX,
+                    -32768,
+                    32767,
+                    -16384,
+                    16384,
+                    -8192,
+                    8192,
+                    0,
+                    -1,
+                    1,
+                ]
+                .repeat(2),
+            ),
+        ];
+
+        for (name, samples) in test_cases {
+            let buf = AudioBuffer::new(16000, 1, samples.clone());
+            let flac_bytes = buf
+                .to_flac_bytes()
+                .unwrap_or_else(|e| panic!("Failed to encode FLAC for case '{name}': {e}"));
+
+            // Verify with claxon
+            let cursor = Cursor::new(&flac_bytes);
+            let mut reader = claxon::FlacReader::new(cursor)
+                .unwrap_or_else(|e| panic!("claxon failed to parse FLAC for case '{name}': {e}"));
+
+            assert_eq!(
+                reader.streaminfo().sample_rate,
+                16000,
+                "Sample rate mismatch for '{name}'"
+            );
+            assert_eq!(
+                reader.streaminfo().channels,
+                1,
+                "Channel count mismatch for '{name}'"
+            );
+            assert_eq!(
+                reader.streaminfo().bits_per_sample,
+                16,
+                "Bit depth mismatch for '{name}'"
+            );
+
+            let decoded: Vec<i16> = reader
+                .samples()
+                .map(|s| s.expect("valid decoded sample") as i16)
+                .collect();
+
+            assert_eq!(
+                decoded.len(),
+                samples.len(),
+                "Decoded length mismatch for '{name}'"
+            );
+            assert_eq!(
+                decoded, samples,
+                "Decoded audio not bit-for-bit identical for '{name}'"
+            );
+        }
+    }
+
+    #[test]
+    fn test_to_flac_bytes_speech_fixture_compression_and_fidelity() {
+        let fixture_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sample_16k_mono.wav");
+
+        let buf = AudioBuffer::from_wav_file(&fixture_path).expect("Failed to load WAV fixture");
+        let wav_bytes = buf.to_wav_bytes().expect("WAV encode");
+        let flac_bytes = buf.to_flac_bytes().expect("FLAC encode");
+
+        // 1. Bit-for-bit fidelity check
+        let cursor = Cursor::new(&flac_bytes);
+        let mut reader = claxon::FlacReader::new(cursor).expect("claxon parse FLAC");
+        let decoded: Vec<i16> = reader
+            .samples()
+            .map(|s| s.expect("sample") as i16)
+            .collect();
         assert_eq!(
-            decoded.samples, samples,
-            "WAV roundtrip should preserve samples"
+            decoded, buf.samples,
+            "Decoded FLAC must match source PCM bit-for-bit"
+        );
+
+        // 2. Compression ratio check: must achieve at least 40% reduction (FLAC size <= 60% of WAV)
+        let wav_len = wav_bytes.len() as f64;
+        let flac_len = flac_bytes.len() as f64;
+        let reduction = (wav_len - flac_len) / wav_len;
+
+        assert!(
+            reduction >= 0.40,
+            "FLAC reduction was {:.1}%, expected at least 40% (WAV: {} bytes, FLAC: {} bytes)",
+            reduction * 100.0,
+            wav_len,
+            flac_len
         );
     }
 }
