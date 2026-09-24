@@ -5,10 +5,10 @@ Update the desktop background service and activation state machine to coordinate
 
 **Blocked by:** 02: Full-Turn Session Capture & Guaranteed Finalization in Core Engine
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] Releasing the push-to-talk hotkey or tapping stop immediately finalizes the entire audio session, preserves the buffer on disk, and initiates transcription.
-- [ ] The desktop service pastes the full transcribed text into the active target application and restores the user's previous clipboard contents.
-- [ ] The floating indicator overlay transitions cleanly through states (idle, listening, processing, success, error) and displays session duration and transcription snippet.
-- [ ] If cloud transcription fails, an interactive retry prompt appears allowing the user to re-submit the preserved audio buffer with zero re-speaking.
-- [ ] Integration tests verify the full lifecycle of push-to-talk and toggle modes with simulated audio sources and text injectors.
+- [x] Releasing the push-to-talk hotkey or tapping stop immediately finalizes the entire audio session, preserves the buffer on disk, and initiates transcription.
+- [x] The desktop service pastes the full transcribed text into the active target application and restores the user's previous clipboard contents.
+- [x] The floating indicator overlay transitions cleanly through states (idle, listening, processing, success, error) and displays session duration and transcription snippet.
+- [x] If cloud transcription fails, an interactive retry prompt appears allowing the user to re-submit the preserved audio buffer with zero re-speaking.
+- [x] Integration tests verify the full lifecycle of push-to-talk and toggle modes with simulated audio sources and text injectors.

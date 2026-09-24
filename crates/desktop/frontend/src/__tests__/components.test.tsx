@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { HotkeyBadges } from '../components/common/HotkeyBadges';
 import { DictationPill } from '../components/indicator/DictationPill';
 import { FloatingDictationBar } from '../components/indicator/FloatingDictationBar';
+import { IndicatorApp } from '../components/indicator/IndicatorApp';
 import { RetryToast } from '../components/indicator/RetryToast';
 import { ApiKeySettingsCard } from '../components/dashboard/ApiKeySettingsCard';
 import { TranscriptionHistoryList } from '../components/dashboard/TranscriptionHistoryList';
@@ -70,6 +71,21 @@ describe('Frontend Components Unit Tests', () => {
       expect(pill).toHaveClass('state-success');
       expect(screen.getByText('Đã chèn văn bản!')).toBeInTheDocument();
       expect(screen.getByText('280ms latency')).toBeInTheDocument();
+    });
+
+    it('renders state-success with transcript snippet and latency', () => {
+      const { container } = render(
+        <DictationPill
+          state="Success"
+          secondsElapsed={0}
+          latencyMs={240}
+          transcriptSnippet="Xin chào Việt Nam..."
+        />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-success');
+      expect(screen.getByText('Đã chèn văn bản!')).toBeInTheDocument();
+      expect(screen.getByText('Xin chào Việt Nam... • 240ms')).toBeInTheDocument();
     });
 
     it('renders state-error class (NOT state-idle) on Error state', () => {
@@ -463,6 +479,102 @@ describe('Frontend Components Unit Tests', () => {
 
       fireEvent.click(retryBtn);
       expect(onRetry).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('IndicatorApp Floating Overlay State Machine & Snippet Feedback', () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+    });
+
+    it('renders initial Idle state with ready text and hotkey', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue('ctrl+space');
+      await act(async () => {
+        render(<IndicatorApp />);
+      });
+
+      expect(screen.getByText('Sẵn sàng')).toBeInTheDocument();
+      expect(screen.getByText('CTRL')).toBeInTheDocument();
+      expect(screen.getByText('Space')).toBeInTheDocument();
+    });
+
+    it('transitions through SessionActive -> Transcribing -> Success with snippet', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue('ctrl+space');
+      render(<IndicatorApp />);
+
+      // 1. SessionActive event
+      act(() => {
+        (window as unknown as { setIndicatorState: (p: unknown) => void }).setIndicatorState({
+          state: 'SessionActive',
+        });
+      });
+
+      expect(screen.getByText('Đang nghe...')).toBeInTheDocument();
+      expect(screen.getByText('00:00')).toBeInTheDocument();
+
+      // 2. Transcribing event
+      act(() => {
+        (window as unknown as { setIndicatorState: (p: unknown) => void }).setIndicatorState({
+          state: 'Transcribing',
+        });
+      });
+
+      expect(screen.getByText('Groq Whisper...')).toBeInTheDocument();
+      expect(screen.getByText('Đang giải mã âm thanh')).toBeInTheDocument();
+
+      // 3. Success event with latency and transcript snippet
+      act(() => {
+        (window as unknown as { setIndicatorState: (p: unknown) => void }).setIndicatorState({
+          state: 'Success',
+          payload: {
+            latency_ms: 180,
+            transcript_snippet: 'Xin chào thế giới!',
+          },
+        });
+      });
+
+      expect(screen.getByText('Đã chèn văn bản!')).toBeInTheDocument();
+      expect(screen.getByText('Xin chào thế giới! • 180ms')).toBeInTheDocument();
+    });
+
+    it('shows RetryToast on Error event and invokes retry_last_dictation on Retry click', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue(undefined);
+      render(<IndicatorApp />);
+
+      act(() => {
+        (window as unknown as { setIndicatorState: (p: unknown) => void }).setIndicatorState({
+          state: 'Error',
+          payload: {
+            error_message: 'Mất kết nối máy chủ STT',
+            buffer_duration_sec: 3.5,
+          },
+        });
+      });
+
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      expect(screen.getByText(/Mất kết nối máy chủ STT/)).toBeInTheDocument();
+      expect(screen.getByText(/3.5s/)).toBeInTheDocument();
+
+      const retryBtn = screen.getByText('Thử lại (Retry)');
+      fireEvent.click(retryBtn);
+
+      expect(ipcModule.safeInvoke).toHaveBeenCalledWith('retry_last_dictation');
+    });
+
+    it('invokes stop_dictation when stop button is clicked in SessionActive state', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue('Văn bản');
+      render(<IndicatorApp />);
+
+      act(() => {
+        (window as unknown as { setIndicatorState: (p: unknown) => void }).setIndicatorState({
+          state: 'SessionActive',
+        });
+      });
+
+      const stopBtn = screen.getByLabelText('Dừng và chèn văn bản');
+      fireEvent.click(stopBtn);
+
+      expect(ipcModule.safeInvoke).toHaveBeenCalledWith('stop_dictation');
     });
   });
 });

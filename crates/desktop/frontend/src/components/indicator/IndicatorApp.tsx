@@ -8,6 +8,7 @@ export const IndicatorApp: React.FC = () => {
   const [state, setState] = useState<DictationStateName>('Idle');
   const [secondsElapsed, setSecondsElapsed] = useState(0);
   const [latencyMs, setLatencyMs] = useState<number | undefined>(undefined);
+  const [transcriptSnippet, setTranscriptSnippet] = useState<string | undefined>(undefined);
   const [errorPayload, setErrorPayload] = useState<ErrorPayload | null>(null);
   const [hotkey, setHotkey] = useState('Ctrl+Space');
   const [showToast, setShowToast] = useState(false);
@@ -40,9 +41,11 @@ export const IndicatorApp: React.FC = () => {
 
       if (nextState === 'Idle') {
         setSecondsElapsed(0);
+        setTranscriptSnippet(undefined);
         void safeInvoke('hide_indicator_window');
       } else if (nextState === 'SessionActive') {
         setSecondsElapsed(0);
+        setTranscriptSnippet(undefined);
         sessionTimerRef.current = setInterval(() => {
           setSecondsElapsed((prev) => prev + 1);
         }, 1000);
@@ -51,7 +54,9 @@ export const IndicatorApp: React.FC = () => {
       } else if (nextState === 'Success') {
         const payloadObj = 'payload' in eventPayload ? eventPayload.payload : undefined;
         const latency = payloadObj?.latency_ms ?? eventPayload.latency_ms;
+        const snippet = payloadObj?.transcript_snippet ?? eventPayload.transcript_snippet;
         setLatencyMs(latency);
+        setTranscriptSnippet(snippet);
 
         // Auto-hide after 1.5 seconds
         autoHideTimerRef.current = setTimeout(async () => {
@@ -190,6 +195,7 @@ export const IndicatorApp: React.FC = () => {
           state={state}
           secondsElapsed={secondsElapsed}
           latencyMs={latencyMs}
+          transcriptSnippet={transcriptSnippet}
           hotkey={hotkey}
           onStop={handleStop}
           onCancel={handleCancel}

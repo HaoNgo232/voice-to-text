@@ -552,9 +552,14 @@ impl DesktopService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{create_test_service, create_test_service_with_recognizer};
+    use crate::test_utils::{
+        create_test_service, create_test_service_with_clipboard_injector,
+        create_test_service_with_dynamic_source, create_test_service_with_recognizer,
+    };
     use std::time::Duration;
     use tempfile::tempdir;
+    use voice_to_text_core::injector::desktop::ClipboardContent;
+    use voice_to_text_core::injector::PasteShortcut;
     use voice_to_text_core::recognizer::FakeSpeechRecognizer;
 
     #[tokio::test]
@@ -883,6 +888,177 @@ mod tests {
         assert_eq!(
             truncate_snippet("Một đoạn văn bản rất dài cần phải được rút gọn lại", 15),
             "Một đoạn văn bả..."
+        );
+    }
+
+    #[tokio::test]
+    async fn test_service_full_turn_streaming_and_recorder_queue_flush() {
+        let temp_dir = tempdir().expect("tempdir");
+        let expected_text = "Toàn bộ phiên thu âm Push-to-Talk được gom đẩy đủ không mất chữ cuối.";
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(expected_text));
+        let (service, source, injector) =
+            create_test_service_with_dynamic_source(recognizer, temp_dir.path());
+        let t0 = Instant::now();
+
+        // 1. Press hotkey (PTT start)
+        let act1 = service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("press");
+        assert_eq!(act1, ActivationAction::StartSession);
+        assert!(service.engine().lock().await.is_recording());
+
+        // 2. Stream leading speech chunk (1000 samples)
+        let chunk1: Vec<i16> = (1..=1000).collect();
+        source.push_samples(&chunk1);
+
+        // 3. Stream middle speech chunk (2000 samples)
+        let chunk2: Vec<i16> = (1001..=3000).collect();
+        source.push_samples(&chunk2);
+
+        // 4. Stream trailing speech chunk (500 samples) right before release
+        let chunk3: Vec<i16> = (3001..=3500).collect();
+        source.push_samples(&chunk3);
+
+        // 5. Release hotkey after 1200ms (> tap_threshold)
+        let act2 = service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(1200))
+            .await
+            .expect("release");
+        assert_eq!(act2, ActivationAction::StopAndTranscribe);
+
+        // 6. Verify zero trailing truncation: all 3500 samples were flushed and preserved
+        let engine = service.engine();
+        let engine_lock = engine.lock().await;
+        let last_audio = engine_lock.last_audio().expect("last audio");
+        assert_eq!(last_audio.samples.len(), 3500);
+        let expected_samples: Vec<i16> = (1..=3500).collect();
+        assert_eq!(last_audio.samples, expected_samples);
+
+        // 7. Verify audio buffer was safely saved to disk
+        let saved_path = engine_lock.last_audio_path().expect("saved audio path");
+        assert!(saved_path.exists());
+        let loaded_disk_audio = engine_lock
+            .storage()
+            .load_audio(saved_path)
+            .expect("load audio");
+        assert_eq!(loaded_disk_audio.samples, expected_samples);
+
+        // 8. Verify transcript injected into cursor
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(expected_text));
+
+        // 9. State machine returned to Idle
+        drop(engine_lock);
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::Idle
+        );
+    }
+
+    #[tokio::test]
+    async fn test_service_toggle_mode_streaming_and_stop_finalization() {
+        let temp_dir = tempdir().expect("tempdir");
+        let expected_text = "Toàn bộ phiên thu âm Toggle Mode hoàn chỉnh.";
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(expected_text));
+        let (service, source, injector) =
+            create_test_service_with_dynamic_source(recognizer, temp_dir.path());
+        let t0 = Instant::now();
+
+        // 1. Quick tap press
+        let act1 = service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("tap press");
+        assert_eq!(act1, ActivationAction::StartSession);
+
+        // Quick tap release (< 350ms) -> enters ToggleActive
+        let act2 = service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(100))
+            .await
+            .expect("tap release");
+        assert_eq!(act2, ActivationAction::None);
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::ToggleActive
+        );
+
+        // 2. Stream speech samples continuously during toggle session
+        let samples: Vec<i16> = (500..=2500).collect();
+        source.push_samples(&samples);
+
+        // 3. User taps second time 2 seconds later to stop and transcribe
+        let t1 = t0 + Duration::from_secs(2);
+        let act3 = service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t1)
+            .await
+            .expect("second press stop");
+        assert_eq!(act3, ActivationAction::StopAndTranscribe);
+
+        // Release from second tap
+        let act4 = service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t1 + Duration::from_millis(80))
+            .await
+            .expect("second release");
+        assert_eq!(act4, ActivationAction::None);
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::Idle
+        );
+
+        // 4. Verify all samples are in audio buffer and saved on disk
+        let engine = service.engine();
+        let engine_lock = engine.lock().await;
+        assert_eq!(engine_lock.last_audio().expect("audio").samples, samples);
+        let audio_path = engine_lock.last_audio_path().expect("path");
+        assert!(audio_path.exists());
+
+        // 5. Verify text injection
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(expected_text));
+    }
+
+    #[tokio::test]
+    async fn test_service_clipboard_save_paste_restore_integration() {
+        let temp_dir = tempdir().expect("tempdir");
+        let initial_clipboard = "Nội dung clipboard quan trọng trước khi gõ.";
+        let transcribed_text = "Hệ thống tự động dán và khôi phục clipboard thành công.";
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(transcribed_text));
+
+        let (service, source, cb_state, kb_sim) = create_test_service_with_clipboard_injector(
+            recognizer,
+            temp_dir.path(),
+            initial_clipboard,
+        );
+        let t0 = Instant::now();
+
+        // 1. Start Push-to-Talk session
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("press");
+
+        // 2. Stream audio
+        let samples: Vec<i16> = (1..=1600).collect();
+        source.push_samples(&samples);
+
+        // 3. Release hotkey (finalizes session and triggers DesktopClipboardInjector)
+        let act = service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(600))
+            .await
+            .expect("release");
+        assert_eq!(act, ActivationAction::StopAndTranscribe);
+
+        // 4. Verify clipboard operations:
+        let state = cb_state.lock().unwrap();
+        // Transcribed text was set into clipboard
+        assert_eq!(state.set_text_calls, vec![transcribed_text.to_string()]);
+        // Paste event (Ctrl+V) was simulated
+        assert_eq!(kb_sim.events(), vec![PasteShortcut::CtrlV]);
+        // User's original clipboard was restored
+        assert_eq!(
+            state.current,
+            ClipboardContent::Text(initial_clipboard.to_string())
         );
     }
 }

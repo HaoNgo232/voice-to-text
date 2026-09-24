@@ -15,6 +15,7 @@ interface DictationPillProps {
   state: DictationStateName;
   secondsElapsed: number;
   latencyMs?: number;
+  transcriptSnippet?: string;
   hotkey?: string;
   onStop?: () => void;
   onCancel?: () => void;
@@ -26,6 +27,7 @@ export const DictationPill: React.FC<DictationPillProps> = ({
   state,
   secondsElapsed,
   latencyMs,
+  transcriptSnippet,
   hotkey = 'Ctrl+Space',
   onStop,
   onCancel,
@@ -62,7 +64,11 @@ export const DictationPill: React.FC<DictationPillProps> = ({
       stateClass = 'state-success';
       title = 'Đã chèn văn bản!';
       icon = <CheckIcon width={14} height={14} />;
-      subcontent = latencyMs ? `${latencyMs}ms latency` : 'sub-300ms latency';
+      subcontent = transcriptSnippet
+        ? `${transcriptSnippet} • ${latencyMs ? `${latencyMs}ms` : 'sub-300ms'}`
+        : latencyMs
+        ? `${latencyMs}ms latency`
+        : 'sub-300ms latency';
       break;
 
     case 'Error':
@@ -100,7 +106,7 @@ export const DictationPill: React.FC<DictationPillProps> = ({
     >
       <div className="pill-icon-box">{icon}</div>
 
-      <div className="pill-content">
+      <div className="pill-content" title={transcriptSnippet}>
         <div className="pill-status-text">{title}</div>
         <div className="pill-subtext">{subcontent}</div>
       </div>
