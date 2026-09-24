@@ -151,7 +151,9 @@ class VoiceToTextEngine(
      * Shuts down and releases the native engine resources.
      */
     fun destroy() {
-        bridge.destroyEngine()
+        if (isInitialized) {
+            runCatching { bridge.destroyEngine() }
+        }
         isInitialized = false
         _state.value = EngineState.Idle
     }

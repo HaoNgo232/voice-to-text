@@ -160,6 +160,7 @@ abstract class CargoBuildTask : DefaultTask() {
                 environment("CC_$envTarget", clang)
                 environment("CXX_$envTarget", clangxx)
                 environment("AR_$envTarget", ar)
+                environment("RUSTFLAGS", "-C link-arg=-lc++_shared")
                 commandLine("cargo", "build", "--package", "voice-to-text-core", "--target", rustTarget, "--release")
             }.assertNormalExitValue()
 
@@ -174,6 +175,13 @@ abstract class CargoBuildTask : DefaultTask() {
                 println("Copied $sourceSo -> $destSo")
             } else {
                 throw GradleException("Built library not found at $releaseSo or $debugSo")
+            }
+
+            val libcxxSource = File(hostDir, "sysroot/usr/lib/$rustTarget/libc++_shared.so")
+            if (libcxxSource.exists()) {
+                val libcxxDest = File(destDir, "libc++_shared.so")
+                libcxxSource.copyTo(libcxxDest, overwrite = true)
+                println("Copied $libcxxSource -> $libcxxDest")
             }
         }
     }

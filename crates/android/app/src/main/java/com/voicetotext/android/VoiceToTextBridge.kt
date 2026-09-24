@@ -23,6 +23,11 @@ object VoiceToTextBridge {
 
     init {
         try {
+            try {
+                System.loadLibrary("c++_shared")
+            } catch (e: Throwable) {
+                Log.d(TAG, "libc++_shared pre-load notice: ${e.message}")
+            }
             System.loadLibrary(LIB_NAME)
             isLibraryLoaded = true
             Log.i(TAG, "Successfully loaded native library $LIB_NAME")
