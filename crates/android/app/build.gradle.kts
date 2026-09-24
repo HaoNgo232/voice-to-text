@@ -160,7 +160,7 @@ abstract class CargoBuildTask : DefaultTask() {
                 environment("CC_$envTarget", clang)
                 environment("CXX_$envTarget", clangxx)
                 environment("AR_$envTarget", ar)
-                environment("RUSTFLAGS", "-C link-arg=-lc++_shared")
+                environment("RUSTFLAGS", "-C link-arg=-lc++_shared -C link-arg=-llog")
                 commandLine("cargo", "build", "--package", "voice-to-text-core", "--target", rustTarget, "--release")
             }.assertNormalExitValue()
 

@@ -22,27 +22,32 @@ pub struct AudioPayload {
 }
 
 /// Connection timeout for establishing a TCP connection to Groq API.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Reduced to 6s to fail fast on stalled mobile radio connections.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Overall request timeout for transcription uploads.
-///
-/// Set to 90s to ensure whole-turn audio uploads (up to 60-120s) complete
-/// reliably even on high-latency mobile Wi-Fi / LTE networks.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// TCP keep-alive interval to prevent idle connection drops.
 const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 
 /// Builds a resilient HTTP client for Groq API communication.
 ///
-/// - **http1_only**: disables HTTP/2 to avoid the 65535-byte flow-control window
-///   that stalls large multipart uploads on high-packet-loss networks (PPPoE MTU 1492).
-/// - **pool_idle_timeout**: sets short idle timeout (10s) to discard stale connections
-///   before Cloudflare/Groq's edge drops them during long recording turns.
-/// - Explicit timeouts prevent silent hangs on flaky Wi-Fi.
+/// - **Android**: uses HTTP/2 multiplexing + ALPN with `tcp_nodelay(true)`. HTTP/2
+///   eliminates `Transfer-Encoding: chunked` delays and avoids Cloudflare mobile buffering.
+/// - **Desktop**: retains `.http1_only()` to prevent PPPoE flow-control stalls on Linux MTU 1492.
+/// - Explicit short timeouts and connection recycling prevent hanging on dead radio sockets.
 fn build_groq_client(config: &GroqConfig) -> Client {
-    ClientBuilder::new()
-        .http1_only()
+    #[allow(unused_mut)]
+    let mut builder = ClientBuilder::new();
+
+    #[cfg(not(target_os = "android"))]
+    {
+        builder = builder.http1_only();
+    }
+
+    builder
+        .tcp_nodelay(true)
         .connect_timeout(config.connect_timeout)
         .timeout(config.request_timeout)
         .tcp_keepalive(config.tcp_keepalive)
@@ -245,10 +250,17 @@ impl GroqWhisperAdapter {
             return Ok(true);
         }
 
-        let client = ClientBuilder::new()
-            .http1_only()
+        #[allow(unused_mut)]
+        let mut builder = ClientBuilder::new();
+        #[cfg(not(target_os = "android"))]
+        {
+            builder = builder.http1_only();
+        }
+
+        let client = builder
+            .tcp_nodelay(true)
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| RecognizerError::HttpError(format_reqwest_error(&e)))?;
 
@@ -278,7 +290,21 @@ impl GroqWhisperAdapter {
 #[async_trait]
 impl SpeechRecognizer for GroqWhisperAdapter {
     async fn transcribe(&self, audio: &AudioBuffer) -> Result<String, RecognizerError> {
+        let t_start = std::time::Instant::now();
         let payload = Self::prepare_audio_payload(audio)?;
+        let t_payload = t_start.elapsed();
+
+        crate::android::log_info(
+            "GroqSTT",
+            &format!(
+                "Starting transcribe: audio={:.2}s ({} samples), payload={} bytes ({}) in {:.1?}",
+                audio.duration_seconds(),
+                audio.samples.len(),
+                payload.bytes.len(),
+                payload.filename,
+                t_payload
+            ),
+        );
 
         let build_form = || -> Result<Form, RecognizerError> {
             let audio_part = Part::bytes(payload.bytes.clone())
@@ -304,28 +330,87 @@ impl SpeechRecognizer for GroqWhisperAdapter {
             Ok(form)
         };
 
+        // Adaptive per-attempt timeout: 12s baseline + 0.35s per audio second, clamped between 12s and 30s.
+        // Fast failure avoids hanging on stalled mobile sockets (e.g. cellular/Wi-Fi waking from idle).
+        let attempt_timeout = Duration::from_secs(
+            (12.0 + (audio.duration_seconds() * 0.35)).clamp(12.0, 30.0) as u64,
+        );
+
         let mut attempts = 0;
         let max_attempts = 2;
+        let mut active_client = self.client.clone();
+
         let response = loop {
             attempts += 1;
+            let t_attempt_start = std::time::Instant::now();
             let form = build_form()?;
-            let req = self
-                .client
+            let req = active_client
                 .post(&self.config.endpoint)
                 .bearer_auth(&self.config.api_key)
                 .multipart(form);
 
-            match req.send().await {
-                Ok(resp) => break resp,
-                Err(e) if attempts < max_attempts => {
-                    warn!(
-                        "Groq request attempt {attempts} failed ({}), retrying once...",
-                        format_reqwest_error(&e)
+            crate::android::log_info(
+                "GroqSTT",
+                &format!(
+                    "Dispatching Attempt {attempts}/{max_attempts} (timeout={attempt_timeout:?})"
+                ),
+            );
+
+            match tokio::time::timeout(attempt_timeout, req.send()).await {
+                Ok(Ok(resp)) => {
+                    crate::android::log_info(
+                        "GroqSTT",
+                        &format!(
+                            "Attempt {attempts} received response headers in {:.2?} (status={})",
+                            t_attempt_start.elapsed(),
+                            resp.status()
+                        ),
                     );
-                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    break resp;
                 }
-                Err(e) => {
-                    return Err(RecognizerError::HttpError(format_reqwest_error(&e)));
+                Ok(Err(e)) if attempts < max_attempts => {
+                    let err_str = format_reqwest_error(&e);
+                    crate::android::log_warn(
+                        "GroqSTT",
+                        &format!(
+                            "Attempt {attempts} failed in {:.2?} ({}), recreating fresh client and retrying in 200ms...",
+                            t_attempt_start.elapsed(),
+                            err_str
+                        ),
+                    );
+                    active_client = build_groq_client(&self.config);
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Ok(Err(e)) => {
+                    let err_str = format_reqwest_error(&e);
+                    crate::android::log_error(
+                        "GroqSTT",
+                        &format!(
+                            "Final Attempt {attempts} failed in {:.2?}: {}",
+                            t_attempt_start.elapsed(),
+                            err_str
+                        ),
+                    );
+                    return Err(RecognizerError::HttpError(err_str));
+                }
+                Err(_) if attempts < max_attempts => {
+                    crate::android::log_warn(
+                        "GroqSTT",
+                        &format!(
+                            "Attempt {attempts} timed out after {attempt_timeout:?}, recreating fresh client and retrying in 200ms..."
+                        ),
+                    );
+                    active_client = build_groq_client(&self.config);
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Err(_) => {
+                    crate::android::log_error(
+                        "GroqSTT",
+                        &format!("Final Attempt {attempts} timed out after {attempt_timeout:?}"),
+                    );
+                    return Err(RecognizerError::HttpError(format!(
+                        "Transcription request timed out after {attempt_timeout:?}"
+                    )));
                 }
             }
         };
@@ -347,6 +432,8 @@ impl SpeechRecognizer for GroqWhisperAdapter {
                     String::from_utf8_lossy(&body_bytes).to_string()
                 };
 
+            crate::android::log_error("GroqSTT", &format!("API Error HTTP {status}: {error_msg}"));
+
             return Err(RecognizerError::ApiError {
                 status: status.as_u16(),
                 message: error_msg,
@@ -355,6 +442,15 @@ impl SpeechRecognizer for GroqWhisperAdapter {
 
         let parsed: GroqTranscriptionResponse = serde_json::from_slice(&body_bytes)
             .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+
+        crate::android::log_info(
+            "GroqSTT",
+            &format!(
+                "Transcription completed successfully in {:.2?} total! text_len={}",
+                t_start.elapsed(),
+                parsed.text.len()
+            ),
+        );
 
         Ok(parsed.text.trim().to_string())
     }
@@ -379,8 +475,8 @@ mod tests {
         let prompt = config.prompt.as_ref().unwrap();
         assert!(prompt.contains("tiếng Việt"));
         assert!(prompt.contains("software"));
-        assert_eq!(config.connect_timeout, Duration::from_secs(15));
-        assert_eq!(config.request_timeout, Duration::from_secs(90));
+        assert_eq!(config.connect_timeout, Duration::from_secs(6));
+        assert_eq!(config.request_timeout, Duration::from_secs(60));
         assert_eq!(config.tcp_keepalive, Duration::from_secs(30));
     }
 

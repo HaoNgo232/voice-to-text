@@ -167,6 +167,8 @@ impl AndroidBridgeCore {
             .as_mut()
             .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
 
+        crate::android::log_info("VoiceToTextBridge", "start_listening called");
+
         engine
             .start_recording()
             .map_err(|e| format!("Failed to start listening: {e}"))
@@ -184,26 +186,46 @@ impl AndroidBridgeCore {
 
     /// Stops listening, preserves audio in 24h buffer, and calls speech-to-text.
     pub fn stop_and_transcribe(&self) -> Result<String, String> {
+        let t0 = std::time::Instant::now();
+        crate::android::log_info("VoiceToTextBridge", "stop_and_transcribe invoked from JNI");
+
         let mut lock = self.engine.lock().unwrap();
         let engine = lock
             .as_mut()
             .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
 
-        self.runtime
+        let res = self
+            .runtime
             .block_on(async { engine.stop_and_transcribe().await })
-            .map_err(|e| format!("Transcription failed: {e}"))
+            .map_err(|e| format!("Transcription failed: {e}"));
+
+        crate::android::log_info(
+            "VoiceToTextBridge",
+            &format!("stop_and_transcribe completed in {:.2?}", t0.elapsed()),
+        );
+        res
     }
 
     /// Re-submits the last session's audio buffer without re-speaking.
     pub fn retry_last(&self) -> Result<String, String> {
+        let t0 = std::time::Instant::now();
+        crate::android::log_info("VoiceToTextBridge", "retry_last invoked from JNI");
+
         let mut lock = self.engine.lock().unwrap();
         let engine = lock
             .as_mut()
             .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
 
-        self.runtime
+        let res = self
+            .runtime
             .block_on(async { engine.retry_last().await })
-            .map_err(|e| format!("Retry failed: {e}"))
+            .map_err(|e| format!("Retry failed: {e}"));
+
+        crate::android::log_info(
+            "VoiceToTextBridge",
+            &format!("retry_last completed in {:.2?}", t0.elapsed()),
+        );
+        res
     }
 
     /// Purges all cached audio files while retaining transcription history.
