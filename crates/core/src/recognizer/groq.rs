@@ -47,6 +47,7 @@ fn build_groq_client(config: &GroqConfig) -> Client {
         .timeout(config.request_timeout)
         .tcp_keepalive(config.tcp_keepalive)
         .pool_idle_timeout(Some(Duration::from_secs(10)))
+        .pool_max_idle_per_host(0)
         .build()
         .expect("failed to build Groq HTTP client")
 }
