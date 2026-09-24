@@ -41,9 +41,19 @@ fn build_groq_client(config: &GroqConfig) -> Client {
     #[allow(unused_mut)]
     let mut builder = ClientBuilder::new();
 
+    #[cfg(target_os = "android")]
+    {
+        builder = builder
+            .pool_idle_timeout(Some(Duration::from_secs(60)))
+            .pool_max_idle_per_host(2);
+    }
+
     #[cfg(not(target_os = "android"))]
     {
-        builder = builder.http1_only();
+        builder = builder
+            .http1_only()
+            .pool_idle_timeout(Some(Duration::from_secs(10)))
+            .pool_max_idle_per_host(0);
     }
 
     builder
@@ -51,8 +61,6 @@ fn build_groq_client(config: &GroqConfig) -> Client {
         .connect_timeout(config.connect_timeout)
         .timeout(config.request_timeout)
         .tcp_keepalive(config.tcp_keepalive)
-        .pool_idle_timeout(Some(Duration::from_secs(10)))
-        .pool_max_idle_per_host(0)
         .build()
         .expect("failed to build Groq HTTP client")
 }
@@ -330,11 +338,10 @@ impl SpeechRecognizer for GroqWhisperAdapter {
             Ok(form)
         };
 
-        // Adaptive per-attempt timeout: 12s baseline + 0.35s per audio second, clamped between 12s and 30s.
-        // Fast failure avoids hanging on stalled mobile sockets (e.g. cellular/Wi-Fi waking from idle).
-        let attempt_timeout = Duration::from_secs(
-            (12.0 + (audio.duration_seconds() * 0.35)).clamp(12.0, 30.0) as u64,
-        );
+        // Adaptive per-attempt timeout: generous baseline (25s + 0.5s per audio second, clamped between 25s and 60s).
+        // This ensures mobile uploads on jittery connections never get aborted prematurely right before completion.
+        let attempt_timeout =
+            Duration::from_secs((25.0 + (audio.duration_seconds() * 0.5)).clamp(25.0, 60.0) as u64);
 
         let mut attempts = 0;
         let max_attempts = 2;

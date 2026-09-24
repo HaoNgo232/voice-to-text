@@ -169,6 +169,11 @@ impl AndroidBridgeCore {
 
         crate::android::log_info("VoiceToTextBridge", "start_listening called");
 
+        // Non-blocking network pre-warm: pre-resolve DNS and wake mobile cellular/Wi-Fi radio from idle
+        self.runtime.spawn(async {
+            let _ = tokio::net::lookup_host("api.groq.com:443").await;
+        });
+
         engine
             .start_recording()
             .map_err(|e| format!("Failed to start listening: {e}"))
