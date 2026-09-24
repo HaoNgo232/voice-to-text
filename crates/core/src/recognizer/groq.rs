@@ -118,6 +118,11 @@ impl GroqConfig {
         self
     }
 
+    pub fn with_temperature(mut self, temperature: f32) -> Self {
+        self.temperature = Some(temperature);
+        self
+    }
+
     pub fn with_tcp_keepalive(mut self, keepalive: Duration) -> Self {
         self.tcp_keepalive = keepalive;
         self
@@ -352,6 +357,7 @@ mod tests {
             .with_endpoint("https://custom.endpoint/v1")
             .with_language("en")
             .with_prompt("Custom prompt")
+            .with_temperature(0.2)
             .with_connect_timeout(Duration::from_secs(5))
             .with_request_timeout(Duration::from_secs(45))
             .with_tcp_keepalive(Duration::from_secs(10));
@@ -360,7 +366,7 @@ mod tests {
         assert_eq!(config.endpoint, "https://custom.endpoint/v1");
         assert_eq!(config.language, Some("en".to_string()));
         assert_eq!(config.prompt, Some("Custom prompt".to_string()));
-        assert_eq!(config.temperature, Some(0.0));
+        assert_eq!(config.temperature, Some(0.2));
         assert_eq!(config.connect_timeout, Duration::from_secs(5));
         assert_eq!(config.request_timeout, Duration::from_secs(45));
         assert_eq!(config.tcp_keepalive, Duration::from_secs(10));
