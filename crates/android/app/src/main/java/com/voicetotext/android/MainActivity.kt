@@ -19,6 +19,10 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 
 /**
  * Onboarding and Settings Activity for Voice To Text Android IME.
@@ -48,8 +52,17 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_RECORD_AUDIO = 101
     }
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Android 15 Edge-to-Edge window insets & bar styling
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = ImeUiHelper.COLOR_BACKGROUND
+        window.navigationBarColor = ImeUiHelper.COLOR_BACKGROUND
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = true
+        insetsController.isAppearanceLightNavigationBars = true
 
         val density = resources.displayMetrics.density
         val dp12 = (12 * density).toInt()
@@ -58,11 +71,28 @@ class MainActivity : AppCompatActivity() {
 
         val scrollView = ScrollView(this).apply {
             setBackgroundColor(ImeUiHelper.COLOR_BACKGROUND)
+            clipToPadding = false
         }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp24, dp24, dp24, dp24)
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val bottomInset = maxOf(systemBars.bottom, navBars.bottom)
+            val fallbackNav = if (bottomInset > 0) bottomInset else getNavigationBarHeightFallback()
+            view.updatePadding(
+                left = dp24 + systemBars.left,
+                top = dp24 + systemBars.top,
+                right = dp24 + systemBars.right,
+                bottom = dp24 + fallbackNav + dp24
+            )
+            insets
         }
 
         val title = TextView(this).apply {
@@ -412,5 +442,10 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == REQUEST_RECORD_AUDIO) {
             updateStatus()
         }
+    }
+
+    private fun getNavigationBarHeightFallback(): Int {
+        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (resId > 0) resources.getDimensionPixelSize(resId) else (48 * resources.displayMetrics.density).toInt()
     }
 }

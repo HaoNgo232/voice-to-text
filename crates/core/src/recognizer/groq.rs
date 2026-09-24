@@ -26,9 +26,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Overall request timeout for transcription uploads.
 ///
-/// Set to 30s per spec to bypass HTTP/2 flow control stalls while allowing
-/// sufficient time for whole-turn audio uploads on standard broadband.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Set to 90s to ensure whole-turn audio uploads (up to 60-120s) complete
+/// reliably even on high-latency mobile Wi-Fi / LTE networks.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// TCP keep-alive interval to prevent idle connection drops.
 const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
@@ -37,6 +37,8 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 ///
 /// - **http1_only**: disables HTTP/2 to avoid the 65535-byte flow-control window
 ///   that stalls large multipart uploads on high-packet-loss networks (PPPoE MTU 1492).
+/// - **pool_idle_timeout**: sets short idle timeout (10s) to discard stale connections
+///   before Cloudflare/Groq's edge drops them during long recording turns.
 /// - Explicit timeouts prevent silent hangs on flaky Wi-Fi.
 fn build_groq_client(config: &GroqConfig) -> Client {
     ClientBuilder::new()
@@ -44,6 +46,7 @@ fn build_groq_client(config: &GroqConfig) -> Client {
         .connect_timeout(config.connect_timeout)
         .timeout(config.request_timeout)
         .tcp_keepalive(config.tcp_keepalive)
+        .pool_idle_timeout(Some(Duration::from_secs(10)))
         .build()
         .expect("failed to build Groq HTTP client")
 }
@@ -150,6 +153,17 @@ pub struct GroqWhisperAdapter {
     client: Client,
 }
 
+/// Formats a reqwest::Error including the full underlying causal chain.
+fn format_reqwest_error(e: &reqwest::Error) -> String {
+    let mut msg = e.to_string();
+    let mut source = std::error::Error::source(e);
+    while let Some(s) = source {
+        msg.push_str(&format!(": {s}"));
+        source = std::error::Error::source(s);
+    }
+    msg
+}
+
 impl GroqWhisperAdapter {
     pub fn new(config: GroqConfig) -> Self {
         let client = build_groq_client(&config);
@@ -235,14 +249,14 @@ impl GroqWhisperAdapter {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(Duration::from_secs(15))
             .build()
-            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+            .map_err(|e| RecognizerError::HttpError(format_reqwest_error(&e)))?;
 
         let response = client
             .get("https://api.groq.com/openai/v1/models")
             .bearer_auth(trimmed)
             .send()
             .await
-            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+            .map_err(|e| RecognizerError::HttpError(format_reqwest_error(&e)))?;
 
         let status = response.status();
         if status.is_success() {
@@ -265,41 +279,61 @@ impl SpeechRecognizer for GroqWhisperAdapter {
     async fn transcribe(&self, audio: &AudioBuffer) -> Result<String, RecognizerError> {
         let payload = Self::prepare_audio_payload(audio)?;
 
-        let audio_part = Part::bytes(payload.bytes)
-            .file_name(payload.filename)
-            .mime_str(payload.mime_type)
-            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+        let build_form = || -> Result<Form, RecognizerError> {
+            let audio_part = Part::bytes(payload.bytes.clone())
+                .file_name(payload.filename)
+                .mime_str(payload.mime_type)
+                .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
 
-        let mut form = Form::new()
-            .part("file", audio_part)
-            .text("model", self.config.model.clone())
-            .text("response_format", "json");
+            let mut form = Form::new()
+                .part("file", audio_part)
+                .text("model", self.config.model.clone())
+                .text("response_format", "json");
 
-        if let Some(ref lang) = self.config.language {
-            form = form.text("language", lang.clone());
-        }
+            if let Some(ref lang) = self.config.language {
+                form = form.text("language", lang.clone());
+            }
 
-        if let Some(ref prompt) = self.config.prompt {
-            form = form.text("prompt", prompt.clone());
-        }
+            if let Some(ref prompt) = self.config.prompt {
+                form = form.text("prompt", prompt.clone());
+            }
 
-        let temp = self.config.temperature.unwrap_or(0.0);
-        form = form.text("temperature", temp.to_string());
+            let temp = self.config.temperature.unwrap_or(0.0);
+            form = form.text("temperature", temp.to_string());
+            Ok(form)
+        };
 
-        let response = self
-            .client
-            .post(&self.config.endpoint)
-            .bearer_auth(&self.config.api_key)
-            .multipart(form)
-            .send()
-            .await
-            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+        let mut attempts = 0;
+        let max_attempts = 2;
+        let response = loop {
+            attempts += 1;
+            let form = build_form()?;
+            let req = self
+                .client
+                .post(&self.config.endpoint)
+                .bearer_auth(&self.config.api_key)
+                .multipart(form);
+
+            match req.send().await {
+                Ok(resp) => break resp,
+                Err(e) if attempts < max_attempts => {
+                    warn!(
+                        "Groq request attempt {attempts} failed ({}), retrying once...",
+                        format_reqwest_error(&e)
+                    );
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                Err(e) => {
+                    return Err(RecognizerError::HttpError(format_reqwest_error(&e)));
+                }
+            }
+        };
 
         let status = response.status();
         let body_bytes = response
             .bytes()
             .await
-            .map_err(|e| RecognizerError::HttpError(e.to_string()))?;
+            .map_err(|e| RecognizerError::HttpError(format_reqwest_error(&e)))?;
 
         if !status.is_success() {
             let error_msg =
@@ -345,7 +379,7 @@ mod tests {
         assert!(prompt.contains("tiếng Việt"));
         assert!(prompt.contains("software"));
         assert_eq!(config.connect_timeout, Duration::from_secs(15));
-        assert_eq!(config.request_timeout, Duration::from_secs(30));
+        assert_eq!(config.request_timeout, Duration::from_secs(90));
         assert_eq!(config.tcp_keepalive, Duration::from_secs(30));
     }
 
