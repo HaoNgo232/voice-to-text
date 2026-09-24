@@ -16,4 +16,6 @@ build/
 *.apk
 *.jks
 *.keystore
+local.properties
+**/local.properties
 

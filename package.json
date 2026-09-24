@@ -6,6 +6,10 @@
     "build": "cd crates/desktop && ./frontend/node_modules/.bin/tauri build",
     "build:frontend": "cd crates/desktop/frontend && bun run build",
     "build:binary": "cargo build --release -p voice-to-text-desktop",
-    "test": "cargo test --workspace && cd crates/desktop/frontend && bun run test"
+    "test": "cargo test --workspace && cd crates/desktop/frontend && bun run test",
+    "android:dev": "cd crates/android && ./gradlew installDebug && adb shell am start -n com.voicetotext.android/.MainActivity",
+    "android:build": "cd crates/android && ./gradlew assembleDebug",
+    "android:test": "cd crates/android && ./gradlew test",
+    "android:log": "adb logcat -s VoiceInputMethodService:D VoiceToTextEngine:D LiveAudioRecorder:D"
   }
 }

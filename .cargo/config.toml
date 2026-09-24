@@ -1,22 +1,6 @@
-[env]
-PKG_CONFIG_PATH = { value = "/home/hao/.local/lib/pkgconfig", relative = false }
-CC_x86_64_linux_android = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android35-clang"
-CXX_x86_64_linux_android = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android35-clang++"
-AR_x86_64_linux_android = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-CC_aarch64_linux_android = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
-CXX_aarch64_linux_android = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++"
-AR_aarch64_linux_android = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-
-
+# Local development configuration
+# Android NDK toolchain is configured dynamically across platforms (Windows, Linux, macOS)
+# by the Gradle build task in android/app/build.gradle.kts.
 
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-L", "/home/hao/.local/lib"]
-
-[target.aarch64-linux-android]
-ar = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-linker = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
-
-[target.x86_64-linux-android]
-ar = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-linker = "/home/hao/Android/Sdk/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android35-clang"
-

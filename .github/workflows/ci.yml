@@ -79,17 +79,17 @@ jobs:
         run: |
           cargo build --package voice-to-text-core --target aarch64-linux-android --release
           cargo build --package voice-to-text-core --target x86_64-linux-android --release
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          mkdir -p android/app/src/main/jniLibs/x86_64
-          cp target/aarch64-linux-android/release/libvoice_to_text_core.so android/app/src/main/jniLibs/arm64-v8a/
-          cp target/x86_64-linux-android/release/libvoice_to_text_core.so android/app/src/main/jniLibs/x86_64/
+          mkdir -p crates/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p crates/android/app/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/libvoice_to_text_core.so crates/android/app/src/main/jniLibs/arm64-v8a/
+          cp target/x86_64-linux-android/release/libvoice_to_text_core.so crates/android/app/src/main/jniLibs/x86_64/
 
       - name: Decode Android Release Keystore from Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            echo "$KEYSTORE_BASE64" | base64 -d > crates/android/app/release.jks
             echo "Release keystore decoded successfully."
           else
             echo "Warning: ANDROID_KEYSTORE_BASE64 secret not found, using debug keystore."
@@ -97,7 +97,7 @@ jobs:
 
       - name: Run Android Unit Tests
         run: |
-          cd android
+          cd crates/android
           ./gradlew test --no-daemon
 
       - name: Build Signed Release APK
@@ -107,20 +107,20 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          cd android
+          cd crates/android
           ./gradlew assembleRelease --no-daemon
 
       - name: Verify APK Signature
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
           echo "Using apksigner: $APKSIGNER"
-          $APKSIGNER verify --verbose android/app/build/outputs/apk/release/app-release.apk
+          $APKSIGNER verify --verbose crates/android/app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: voice-to-text-android-release
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: crates/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
   build-linux:

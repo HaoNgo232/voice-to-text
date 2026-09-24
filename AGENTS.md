@@ -1,6 +1,6 @@
 # Agent Guidelines
 
-Voice-to-text dictation system: Rust workspace (`crates/core` engine + JNI + `crates/desktop` Tauri v2 shell), React 19 / Vite MPA frontend (`crates/desktop/frontend`), and Android Kotlin client (`android/`, ADR-0003 Voice IME).
+Voice-to-text dictation system: Rust workspace (`crates/core` engine + JNI + `crates/desktop` Tauri v2 shell), React 19 / Vite MPA frontend (`crates/desktop/frontend`), and Android Kotlin client (`crates/android/`, ADR-0003 Voice IME).
 
 ## Commands
 
@@ -9,10 +9,14 @@ Run from repo root unless noted. Initial setup: `bun install --cwd crates/deskto
 | Task | Command |
 | :--- | :--- |
 | Workspace tests (Rust + Vitest) | `bun run test` |
-| Android unit tests | `cd android && ./gradlew test` |
+| Android unit tests | `cd crates/android && ./gradlew test` (Windows: `.\gradlew.bat test`) |
 | Dev (Vite HMR + Tauri app) | `bun run dev` |
 | Desktop release bundles (`.deb`/`.AppImage`) | `bun run build` |
 | Standalone desktop binary | `bun run build:binary` → `./target/release/voice-to-text-desktop` |
+| Android dev & install on device | `bun run android:dev` (or `cd crates/android && ./gradlew installDebug`) |
+| Android build debug APK | `bun run android:build` (or `cd crates/android && ./gradlew assembleDebug`) |
+| Android unit tests | `bun run android:test` (or `cd crates/android && ./gradlew test`) |
+| Android inspect live logs | `bun run android:log` |
 | Lint (must stay clean, 0 warnings) | `cargo clippy --all-targets -- -D warnings` |
 | Format check / apply | `cargo fmt --check` / `cargo fmt` |
 
@@ -21,7 +25,50 @@ Focused verification:
 - Single Rust test: `cargo test -p voice-to-text-core <substring>` or `cargo test -p voice-to-text-desktop --test desktop_integration_test`
 - Single frontend test: `cd crates/desktop/frontend && bunx vitest run src/__tests__/ipc.test.ts`
 - Frontend typecheck + prod build: `cd crates/desktop/frontend && bun run build` (`tsc -b && vite build`)
-- Android unit tests: `cd android && ./gradlew test`
+- Android unit tests: `cd crates/android && ./gradlew test` (Windows: `.\gradlew.bat test`)
+
+## Android Development & Debugging
+
+The Android client lives at `crates/android/` and is implemented as an official Android Voice IME (`InputMethodService`, ADR-0003).
+
+### Prerequisites
+- **JDK 21**: Oracle or OpenJDK 21.
+- **Android SDK & NDK**: NDK version `29.0.13846066` (or set `ANDROID_NDK_HOME`).
+- **Rust Android Targets**:
+  ```bash
+  rustup target add aarch64-linux-android x86_64-linux-android
+  ```
+
+### Cross-platform Rust NDK Build
+The Gradle build task `:app:cargoBuild` in `crates/android/app/build.gradle.kts` automatically discovers the Android NDK on Windows, Linux, and macOS, sets up the LLVM toolchains (`CC`, `CXX`, `AR`, `CARGO_TARGET_*_LINKER`), compiles `crates/core` into `libvoice_to_text_core.so`, and places it in `src/main/jniLibs/`.
+Running `./gradlew assembleDebug` or `./gradlew installDebug` automatically triggers `cargoBuild`.
+
+### Debugging on a Physical Phone (No Emulator Required)
+1. **Enable Developer Options on Phone**:
+   - Go to Settings > About Phone > Tap "Build Number" 7 times.
+   - Go to Developer Options > Enable "USB Debugging" (or "Wireless Debugging").
+2. **Authorize Computer**:
+   - Plug phone into PC via USB.
+   - Confirm "Always allow from this computer" popup on the phone screen.
+   - Verify connection:
+     ```bash
+     adb devices
+     # Output must show: <device_id> device
+     ```
+3. **Build & Install Directly**:
+   ```bash
+   cd crates/android
+   ./gradlew installDebug       # Linux / macOS
+   .\gradlew.bat installDebug   # Windows
+   ```
+4. **Launch App**:
+   ```bash
+   adb shell am start -n com.voicetotext.android/.MainActivity
+   ```
+5. **Inspect Live Logs**:
+   ```bash
+   adb logcat -s VoiceInputMethodService:D VoiceToTextEngine:D LiveAudioRecorder:D
+   ```
 
 ## Build / launch quirks
 
@@ -32,13 +79,13 @@ Focused verification:
 - **Tauri codegen**: `crates/desktop/gen/schemas/*.json` are auto-generated outputs; regenerate via `bun run build`, avoid manual edits.
 - **Formatting**: `cargo fmt --check` passes cleanly at HEAD; always run `cargo fmt` on touched Rust files.
 - **Reference mock**: `crates/desktop/ui/` is a legacy HTML mock kept for visual reference; active UI is in `crates/desktop/frontend/`.
-- **System paths**: `.cargo/config.toml` configures local search paths (`/home/hao/.local/lib`, `PKG_CONFIG_PATH`).
+- **System paths**: `.cargo/config.toml` configures local search paths for host tools. Do not put hardcoded machine-specific paths for NDK here.
 
 ## Testing conventions
 
 - **Hermetic test isolation**: Instantiate `DictationEngine` with an isolated directory via `DictationEngine::with_cache_dir(<tempdir>)` or `create_test_service`. Calling `DictationEngine::new` writes to `std::env::temp_dir()/voice_to_text_buffer` and pollutes the user's real transcription history.
 - **Mock audio & STT**: Inject `FakeSpeechRecognizer` and `WavFileAudioSource` / `InMemoryRecordingInjector` (`crates/desktop/src/test_utils.rs`). Keep tests independent of physical microphones, audio devices, and external Groq network calls.
-- **Layout**: Unit tests inline with code; integration tests in `crates/core/tests/` and `crates/desktop/tests/desktop_integration_test.rs`. Android unit tests in `android/app/src/test/`.
+- **Layout**: Unit tests inline with code; integration tests in `crates/core/tests/` and `crates/desktop/tests/desktop_integration_test.rs`. Android unit tests in `crates/android/app/src/test/`.
 - **IPC contract tests**: Vitest tests (`frontend/src/__tests__/ipc.test.ts`, `components.test.tsx`, jsdom) verify exact Tauri command names and payload schemas.
 
 ## Where things are wired
@@ -49,14 +96,14 @@ Focused verification:
   - `recognizer/`: Groq Whisper cloud STT (`whisper-large-v3-turbo`) and `FakeSpeechRecognizer` for tests/offline.
   - `injector/`: Text injection via clipboard paste on desktop (ADR-0002) and accessibility/IME interfaces.
   - `storage/`: Transcription history SQLite/JSON storage and 24h rolling audio buffer.
-  - `android/`: JNI bridge (`jni_bridge.rs`), permissions seam, and settings management for Android.
+  - JNI bridge (`jni_bridge.rs`) exporting native C symbols for Android IME bindings.
 - `crates/desktop`:
   - `lib.rs`: Daemon entrypoint (engine, system tray, global shortcut, window orchestration).
   - `service.rs`: `DesktopService` managing activation state machine and dictation engine.
   - `activation.rs`: Dual-activation state machine (tap-to-toggle vs hold-to-talk, 350ms threshold).
   - `commands.rs`: Tauri IPC command handlers.
   - `settings.rs`: Persistent configuration at `~/.config/voice-to-text/settings.json` (0600 permissions).
-- `android/`:
+- `crates/android`:
   - `VoiceInputMethodService.kt`: Native Android Voice IME (`InputMethodService`) committing text via `InputConnection` (ADR-0003).
   - `MainActivity.kt`: Onboarding, microphone permissions, and IME enable flow.
   - `VoiceToTextBridge.kt` / `VoiceToTextEngine.kt`: Kotlin JNI wrapper bindings to `crates/core`.
@@ -78,7 +125,7 @@ Focused verification:
   - All user-facing copy and error messages are in **Vietnamese**.
   - Styling follows `minimalist-ui`: `#111111` off-black, `#F7F6F3` warm bone surface, muted accents, flat borders, no gradients or heavy drop shadows.
 - **Domain vocabulary**: Stick to canonical terms from `CONTEXT.md` ("Dictation Session", "Audio Buffer", "Text Injection"). Consult ADRs before altering architectural seams.
-- **Pre-commit verification**: Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `bun run test`, and `(cd android && ./gradlew test)`. Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
+- **Pre-commit verification**: Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `bun run test`, and `(cd crates/android && ./gradlew test)`. Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
 
 ## Context pointers
 

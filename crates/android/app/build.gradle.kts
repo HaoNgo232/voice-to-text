@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.voicetotext.android"
     compileSdk = 35
+    ndkVersion = "29.0.13846066"
 
     defaultConfig {
         applicationId = "com.voicetotext.android"
@@ -105,16 +106,60 @@ abstract class CargoBuildTask : DefaultTask() {
 
     @TaskAction
     fun build() {
-        val rootDir = project.rootDir.parentFile
+        val rootDir = generateSequence(project.rootDir) { it.parentFile }
+            .firstOrNull { File(it, "Cargo.toml").exists() }
+            ?: project.rootDir.parentFile.parentFile
         val targets = listOf(
             "aarch64-linux-android" to "arm64-v8a",
             "x86_64-linux-android" to "x86_64"
         )
 
+        // Resolve Android NDK directory across platforms (Windows, Linux, macOS)
+        val androidExt = project.extensions.findByType(com.android.build.gradle.BaseExtension::class.java)
+        val userHome = File(System.getProperty("user.home"))
+        val candidateNdkDirs = listOfNotNull(
+            runCatching { androidExt?.ndkDirectory }.getOrNull()?.takeIf { it.exists() },
+            System.getenv("ANDROID_NDK_HOME")?.let { File(it) }?.takeIf { it.exists() },
+            System.getenv("ANDROID_NDK_ROOT")?.let { File(it) }?.takeIf { it.exists() },
+            System.getenv("ANDROID_HOME")?.let { File(it, "ndk") }?.listFiles()?.sortedByDescending { it.name }?.firstOrNull(),
+            File(userHome, "AppData/Local/Android/Sdk/ndk").listFiles()?.sortedByDescending { it.name }?.firstOrNull(),
+            File(userHome, "Android/Sdk/ndk").listFiles()?.sortedByDescending { it.name }?.firstOrNull()
+        )
+        val ndkDir = candidateNdkDirs.firstOrNull()
+            ?: throw GradleException("Android NDK not found. Please install NDK or set ANDROID_NDK_HOME.")
+
+        val isWindows = org.gradle.internal.os.OperatingSystem.current().isWindows
+        val ext = if (isWindows) ".cmd" else ""
+        val exeExt = if (isWindows) ".exe" else ""
+
+        val prebuiltDir = File(ndkDir, "toolchains/llvm/prebuilt")
+        val hostDir = prebuiltDir.listFiles()?.firstOrNull { it.isDirectory }
+            ?: throw GradleException("LLVM prebuilt directory not found in NDK at $prebuiltDir")
+        val binDir = File(hostDir, "bin")
+        val apiLevel = "35"
+
         for ((rustTarget, androidAbi) in targets) {
-            println("Building Rust core for $rustTarget ($androidAbi)...")
+            println("Building Rust core for $rustTarget ($androidAbi) using NDK at $ndkDir...")
+
+            val clangPrefix = when (rustTarget) {
+                "aarch64-linux-android" -> "aarch64-linux-android"
+                "x86_64-linux-android" -> "x86_64-linux-android"
+                else -> rustTarget
+            }
+            val clang = File(binDir, "$clangPrefix$apiLevel-clang$ext").absolutePath
+            val clangxx = File(binDir, "$clangPrefix$apiLevel-clang++$ext").absolutePath
+            val ar = File(binDir, "llvm-ar$exeExt").absolutePath
+
+            val upperTarget = rustTarget.replace("-", "_").uppercase()
+            val envTarget = rustTarget.replace("-", "_")
+
             execOperations.exec {
                 workingDir = rootDir
+                environment("CARGO_TARGET_${upperTarget}_LINKER", clang)
+                environment("CARGO_TARGET_${upperTarget}_AR", ar)
+                environment("CC_$envTarget", clang)
+                environment("CXX_$envTarget", clangxx)
+                environment("AR_$envTarget", ar)
                 commandLine("cargo", "build", "--package", "voice-to-text-core", "--target", rustTarget, "--release")
             }.assertNormalExitValue()
 
@@ -137,5 +182,9 @@ abstract class CargoBuildTask : DefaultTask() {
 tasks.register<CargoBuildTask>("cargoBuild") {
     group = "build"
     description = "Compiles Rust voice-to-text-core shared library for Android ABIs and copies .so files into src/main/jniLibs."
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn("cargoBuild")
 }
 
