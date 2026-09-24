@@ -23,6 +23,9 @@ pub enum AudioError {
     #[error("FLAC decoding error: {0}")]
     FlacDecodeError(String),
 
+    #[error("Opus encoding error: {0}")]
+    OpusEncodeError(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Space
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -79,7 +80,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp24, dp24, dp24, dp24)
         }
 
-        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { view, insets ->
             val systemBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
@@ -87,10 +88,10 @@ class MainActivity : AppCompatActivity() {
             val bottomInset = maxOf(systemBars.bottom, navBars.bottom)
             val fallbackNav = if (bottomInset > 0) bottomInset else getNavigationBarHeightFallback()
             view.updatePadding(
-                left = dp24 + systemBars.left,
-                top = dp24 + systemBars.top,
-                right = dp24 + systemBars.right,
-                bottom = dp24 + fallbackNav + dp24
+                left = systemBars.left,
+                top = systemBars.top,
+                right = systemBars.right,
+                bottom = fallbackNav + dp24
             )
             insets
         }
@@ -374,6 +375,11 @@ class MainActivity : AppCompatActivity() {
         tipCard.addView(tipContent)
 
         layout.addView(tipCard)
+
+        val bottomSpace = Space(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp24)
+        }
+        layout.addView(bottomSpace)
 
         scrollView.addView(layout)
         setContentView(scrollView)

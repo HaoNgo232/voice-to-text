@@ -22,6 +22,7 @@ tracing = "0.1"
 uuid = { version = "1.26.1", features = ["v4", "serde"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 jni = { version = "0.21", default-features = false }
+opus-pure = "0.2.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.4", features = ["wayland-data-control"] }

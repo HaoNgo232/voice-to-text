@@ -109,18 +109,23 @@ async fn spawn_mock_groq_server(
     (endpoint, handle)
 }
 
-/// Extracts raw bytes of a file part named `audio.flac` or `audio.wav` from raw multipart HTTP body.
+/// Extracts raw bytes of a file part named `audio.ogg`, `audio.flac`, or `audio.wav` from raw multipart HTTP body.
 fn extract_multipart_file_bytes(raw_http: &[u8]) -> Option<Vec<u8>> {
     let header_end = raw_http.windows(4).position(|w| w == b"\r\n\r\n")?;
     let body = &raw_http[header_end + 4..];
 
     // Find the file part header
-    let file_header_marker = b"filename=\"audio.flac\"";
+    let ogg_header_marker = b"filename=\"audio.ogg\"";
+    let flac_header_marker = b"filename=\"audio.flac\"";
     let wav_header_marker = b"filename=\"audio.wav\"";
 
     let part_idx = body
-        .windows(file_header_marker.len())
-        .position(|w| w == file_header_marker)
+        .windows(ogg_header_marker.len())
+        .position(|w| w == ogg_header_marker)
+        .or_else(|| {
+            body.windows(flac_header_marker.len())
+                .position(|w| w == flac_header_marker)
+        })
         .or_else(|| {
             body.windows(wav_header_marker.len())
                 .position(|w| w == wav_header_marker)
@@ -558,28 +563,28 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_flac_upload() {
         "Must pass prompt context"
     );
 
-    // 6. Extract the actual uploaded binary FLAC payload and verify with FlacReader
-    let uploaded_flac_bytes = extract_multipart_file_bytes(&raw_request)
-        .expect("Must extract uploaded audio.flac payload from multipart form");
+    // 6. Extract the actual uploaded binary audio payload and verify it's valid Ogg Opus
+    let uploaded_bytes = extract_multipart_file_bytes(&raw_request)
+        .expect("Must extract uploaded audio payload from multipart form");
     assert_eq!(
-        &uploaded_flac_bytes[..4],
-        b"fLaC",
-        "Uploaded payload must be valid FLAC"
+        &uploaded_bytes[..4],
+        b"OggS",
+        "Uploaded payload must be valid Ogg Opus"
     );
 
-    let cursor = Cursor::new(&uploaded_flac_bytes);
-    let mut reader = FlacReader::new(cursor).expect("Parse uploaded FLAC bytes with FlacReader");
-    assert_eq!(reader.streaminfo().sample_rate, 16000);
-    assert_eq!(reader.streaminfo().channels, 1);
+    let cursor = Cursor::new(&uploaded_bytes);
+    let mut reader = opus_pure::OggOpusReader::new(cursor).expect("Parse uploaded Ogg Opus bytes");
+    assert_eq!(reader.head().input_sample_rate, 16000);
+    assert_eq!(reader.head().channel_count, 1);
 
-    let decoded_samples: Vec<i16> = reader
-        .samples()
-        .map(|s| s.expect("sample") as i16)
-        .collect();
-
-    assert_eq!(
-        decoded_samples, speech_buf.samples,
-        "Uploaded FLAC audio payload must be bit-for-bit identical to recorded samples"
+    let mut packet_count = 0;
+    for packet in reader.packets() {
+        let _ = packet.expect("valid packet");
+        packet_count += 1;
+    }
+    assert!(
+        packet_count > 0,
+        "Uploaded Ogg Opus stream must contain packets"
     );
 }
 

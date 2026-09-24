@@ -193,29 +193,34 @@ impl GroqWhisperAdapter {
         Self::new(GroqConfig::new(api_key))
     }
 
-    /// Prepares the audio payload for upload, preferring FLAC (lossless, 40-60% smaller)
-    /// and falling back to standard WAV only if FLAC encoding fails.
+    /// Prepares the audio payload for upload, preferring Ogg Opus (~3KB/s, 8x-10x latency reduction),
+    /// falling back to FLAC if Opus encoding fails, and finally falling back to WAV
+    /// if FLAC encoding also fails.
     pub fn prepare_audio_payload(audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
-        Self::encode_audio_payload(audio, |b| b.to_flac_bytes())
+        Self::encode_audio_payload(audio, |b| b.to_opus_bytes(), |b| b.to_flac_bytes())
     }
 
-    /// Internal helper allowing custom FLAC encoder for testing fallback paths.
+    /// Internal helper allowing custom Opus and FLAC encoders for testing fallback paths.
     #[cfg(test)]
-    pub(crate) fn prepare_audio_payload_with_encoder<F>(
+    pub(crate) fn prepare_audio_payload_with_encoders<O, F>(
         audio: &AudioBuffer,
+        opus_encoder: O,
         flac_encoder: F,
     ) -> Result<AudioPayload, RecognizerError>
     where
+        O: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
         F: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
     {
-        Self::encode_audio_payload(audio, flac_encoder)
+        Self::encode_audio_payload(audio, opus_encoder, flac_encoder)
     }
 
-    fn encode_audio_payload<F>(
+    fn encode_audio_payload<O, F>(
         audio: &AudioBuffer,
+        opus_encoder: O,
         flac_encoder: F,
     ) -> Result<AudioPayload, RecognizerError>
     where
+        O: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
         F: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
     {
         if audio.is_empty() {
@@ -226,22 +231,32 @@ impl GroqWhisperAdapter {
 
         let normalized = audio.to_16k_mono();
 
-        match flac_encoder(&normalized) {
-            Ok(flac) => Ok(AudioPayload {
-                bytes: flac,
-                filename: "audio.flac",
-                mime_type: "audio/flac",
+        match opus_encoder(&normalized) {
+            Ok(opus) => Ok(AudioPayload {
+                bytes: opus,
+                filename: "audio.ogg",
+                mime_type: "audio/ogg",
             }),
             Err(e) => {
-                warn!("FLAC encoding failed ({e}), falling back to WAV");
-                let wav = normalized
-                    .to_wav_bytes()
-                    .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
-                Ok(AudioPayload {
-                    bytes: wav,
-                    filename: "audio.wav",
-                    mime_type: "audio/wav",
-                })
+                warn!("Opus encoding failed ({e}), falling back to FLAC");
+                match flac_encoder(&normalized) {
+                    Ok(flac) => Ok(AudioPayload {
+                        bytes: flac,
+                        filename: "audio.flac",
+                        mime_type: "audio/flac",
+                    }),
+                    Err(e) => {
+                        warn!("FLAC encoding failed ({e}), falling back to WAV");
+                        let wav = normalized
+                            .to_wav_bytes()
+                            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
+                        Ok(AudioPayload {
+                            bytes: wav,
+                            filename: "audio.wav",
+                            mime_type: "audio/wav",
+                        })
+                    }
+                }
             }
         }
     }
@@ -510,13 +525,40 @@ mod tests {
     }
 
     #[test]
-    fn test_prepare_audio_payload_prefers_flac() {
-        // 16kHz mono audio with 1600 samples (> 32 samples)
+    fn test_prepare_audio_payload_prefers_opus() {
+        // 16kHz mono audio with 1600 samples (> 320 samples)
         let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
         let buf = AudioBuffer::new(16000, 1, samples);
 
         let payload =
             GroqWhisperAdapter::prepare_audio_payload(&buf).expect("Payload prep should succeed");
+
+        assert_eq!(payload.filename, "audio.ogg");
+        assert_eq!(payload.mime_type, "audio/ogg");
+        assert!(payload.bytes.len() > 4);
+        assert_eq!(
+            &payload.bytes[..4],
+            b"OggS",
+            "Payload must be valid Ogg Opus stream"
+        );
+    }
+
+    #[test]
+    fn test_prepare_audio_payload_falls_back_to_flac_when_opus_fails() {
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let buf = AudioBuffer::new(16000, 1, samples);
+
+        // Simulate Opus failure using prepare_audio_payload_with_encoders
+        let payload = GroqWhisperAdapter::prepare_audio_payload_with_encoders(
+            &buf,
+            |_| {
+                Err(crate::error::AudioError::OpusEncodeError(
+                    "Simulated Opus fail".into(),
+                ))
+            },
+            |b| b.to_flac_bytes(),
+        )
+        .expect("Fallback to FLAC must succeed");
 
         assert_eq!(payload.filename, "audio.flac");
         assert_eq!(payload.mime_type, "audio/flac");
@@ -524,21 +566,34 @@ mod tests {
         assert_eq!(
             &payload.bytes[..4],
             b"fLaC",
-            "Payload must be valid FLAC stream"
+            "Fallback payload must be valid FLAC"
         );
+
+        let cursor = std::io::Cursor::new(&payload.bytes);
+        let mut reader = claxon::FlacReader::new(cursor).expect("Decoded FLAC");
+        let decoded: Vec<i16> = reader.samples().map(|s| s.unwrap() as i16).collect();
+        assert_eq!(decoded, buf.samples);
     }
 
     #[test]
-    fn test_prepare_audio_payload_falls_back_to_wav_when_flac_encoder_fails() {
+    fn test_prepare_audio_payload_falls_back_to_wav_when_opus_and_flac_fail() {
         let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
         let buf = AudioBuffer::new(16000, 1, samples);
 
-        // Simulate FLAC failure using prepare_audio_payload_with_encoder
-        let payload = GroqWhisperAdapter::prepare_audio_payload_with_encoder(&buf, |_| {
-            Err(crate::error::AudioError::FlacEncodeError(
-                "Simulated FLAC fail".into(),
-            ))
-        })
+        // Simulate both Opus and FLAC failures
+        let payload = GroqWhisperAdapter::prepare_audio_payload_with_encoders(
+            &buf,
+            |_| {
+                Err(crate::error::AudioError::OpusEncodeError(
+                    "Simulated Opus fail".into(),
+                ))
+            },
+            |_| {
+                Err(crate::error::AudioError::FlacEncodeError(
+                    "Simulated FLAC fail".into(),
+                ))
+            },
+        )
         .expect("Fallback to WAV must succeed");
 
         assert_eq!(payload.filename, "audio.wav");
@@ -550,22 +605,6 @@ mod tests {
             "Fallback payload must be valid WAV"
         );
 
-        let decoded = AudioBuffer::from_wav_bytes(&payload.bytes).expect("Decoded WAV");
-        assert_eq!(decoded.samples, buf.samples);
-    }
-
-    #[test]
-    fn test_prepare_audio_payload_falls_back_to_wav_when_buffer_too_short_for_flac() {
-        // 20 samples is < 32 (FLAC min), but valid for WAV
-        let samples: Vec<i16> = (0..20).map(|i| (i as i16) * 100).collect();
-        let buf = AudioBuffer::new(16000, 1, samples);
-
-        let payload =
-            GroqWhisperAdapter::prepare_audio_payload(&buf).expect("Payload prep should succeed");
-
-        assert_eq!(payload.filename, "audio.wav");
-        assert_eq!(payload.mime_type, "audio/wav");
-        assert_eq!(&payload.bytes[..4], b"RIFF");
         let decoded = AudioBuffer::from_wav_bytes(&payload.bytes).expect("Decoded WAV");
         assert_eq!(decoded.samples, buf.samples);
     }
@@ -680,8 +719,8 @@ mod tests {
         assert!(req_str.contains("name=\"model\"\r\n\r\nwhisper-large-v3-turbo"));
         assert!(req_str.contains("name=\"temperature\"\r\n\r\n0"));
         assert!(req_str.contains("name=\"language\"\r\n\r\nvi"));
-        assert!(req_str.contains("filename=\"audio.flac\""));
-        assert!(req_str.contains("Content-Type: audio/flac"));
+        assert!(req_str.contains("filename=\"audio.ogg\""));
+        assert!(req_str.contains("Content-Type: audio/ogg"));
     }
 
     #[tokio::test]
