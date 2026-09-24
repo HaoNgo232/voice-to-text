@@ -145,18 +145,18 @@ impl AudioBuffer {
         let block_size = if total_frames <= FLAC_BLOCK_SIZE {
             total_frames
         } else {
-            let mut bs = FLAC_BLOCK_SIZE;
-            while bs >= 32 {
-                let rem = total_frames % bs;
+            let mut candidate_block_size = FLAC_BLOCK_SIZE;
+            while candidate_block_size >= 32 {
+                let rem = total_frames % candidate_block_size;
                 if rem == 0 || rem >= 32 {
                     break;
                 }
-                bs -= 1;
+                candidate_block_size -= 1;
             }
-            if bs < 32 {
+            if candidate_block_size < 32 {
                 32
             } else {
-                bs
+                candidate_block_size
             }
         };
 
@@ -458,6 +458,66 @@ mod tests {
         assert!(
             reduction >= 0.40,
             "FLAC reduction was {:.1}%, expected at least 40% (WAV: {} bytes, FLAC: {} bytes)",
+            reduction * 100.0,
+            wav_len,
+            flac_len
+        );
+    }
+
+    #[test]
+    fn test_to_flac_bytes_30s_speech_compression_ratio_and_size() {
+        let fixture_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sample_16k_mono.wav");
+
+        let seed_buf =
+            AudioBuffer::from_wav_file(&fixture_path).expect("Failed to load WAV fixture");
+        assert!(!seed_buf.is_empty(), "Fixture must contain audio samples");
+
+        // Construct 30-second speech audio buffer (30 * 16,000 = 480,000 samples)
+        const TARGET_SAMPLES: usize = 30 * 16000;
+        let samples_30s: Vec<i16> = seed_buf
+            .samples
+            .iter()
+            .cloned()
+            .cycle()
+            .take(TARGET_SAMPLES)
+            .collect();
+        assert_eq!(samples_30s.len(), TARGET_SAMPLES);
+
+        let buf_30s = AudioBuffer::new(16000, 1, samples_30s);
+        assert_eq!(buf_30s.duration_seconds(), 30.0);
+
+        let wav_bytes = buf_30s.to_wav_bytes().expect("WAV encode 30s");
+        let flac_bytes = buf_30s.to_flac_bytes().expect("FLAC encode 30s");
+
+        // 1. Bit-for-bit fidelity roundtrip check on 30s audio
+        let cursor = Cursor::new(&flac_bytes);
+        let mut reader = claxon::FlacReader::new(cursor).expect("claxon parse FLAC 30s");
+        let decoded: Vec<i16> = reader
+            .samples()
+            .map(|s| s.expect("sample") as i16)
+            .collect();
+        assert_eq!(
+            decoded, buf_30s.samples,
+            "Decoded 30s FLAC must match source PCM bit-for-bit"
+        );
+
+        // 2. Compressed size check: 150KB - 250KB per spec
+        let flac_len = flac_bytes.len();
+        let flac_kb = flac_len / 1024;
+        assert!(
+            (150..=250).contains(&flac_kb),
+            "Expected 30s FLAC size in 150KB - 250KB range, got {flac_kb} KB ({flac_len} bytes)"
+        );
+
+        // 3. Compression reduction check: reduces uncompressed PCM WAV by at least 50%
+        let wav_len = wav_bytes.len() as f64;
+        let reduction = (wav_len - flac_len as f64) / wav_len;
+        assert!(
+            reduction >= 0.50,
+            "Expected payload reduction of at least 50%, got {:.1}% (WAV: {} bytes, FLAC: {} bytes)",
             reduction * 100.0,
             wav_len,
             flac_len

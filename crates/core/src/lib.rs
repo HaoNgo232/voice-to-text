@@ -26,7 +26,9 @@ pub use injector::{
     MockAccessibilityBridge, MockInputConnectionBridge, PasteShortcut, TextInjector,
     DEFAULT_PASTE_DELAY,
 };
-pub use recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer};
+pub use recognizer::{
+    AudioPayload, FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer,
+};
 pub use storage::{
     spawn_retention_worker, AudioBufferStorage, CacheStats, PurgeStats, StorageManager,
     TranscriptRecord, TranscriptionHistoryStore, DEFAULT_RETENTION_INTERVAL,
