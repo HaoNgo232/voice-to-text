@@ -1,9 +1,9 @@
-# 02: Informative Encoding Error Reporting on Android IME & Desktop UI
+# 07: Informative Encoding Error Reporting on Android IME & Desktop UI
 
 **What to build:**
 Surface distinct, actionable error feedback when audio encoding fails so that developers and users immediately understand the failure reason directly on the Android Voice IME and Desktop Floating Pill UI without inspecting device logcat or terminal logs.
 
-**Blocked by:** 01: Fail-Fast Opus Audio Transport & Removal of Silent Fallbacks
+**Blocked by:** 06: Fail-Fast Opus Audio Transport & Removal of Silent Fallbacks
 
 **Status:** ready-for-agent
 

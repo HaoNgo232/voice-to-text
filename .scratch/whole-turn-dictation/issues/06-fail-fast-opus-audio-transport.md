@@ -1,9 +1,9 @@
-# 01: Fail-Fast Opus Audio Transport & Removal of Silent Fallbacks
+# 06: Fail-Fast Opus Audio Transport & Removal of Silent Fallbacks
 
 **What to build:**
 Eliminate silent fallback from Ogg Opus to uncompressed or heavy audio formats (FLAC/WAV) in the speech recognizer transport pipeline, so that any failure to compress audio into an Ogg Opus stream immediately surfaces an explicit error under 1ms instead of transmitting a heavy payload that stalls mobile networks for 30 seconds.
 
-**Blocked by:** None (can start immediately)
+**Blocked by:** 05: Comprehensive Autonomous Verification Harness & Real Audio Fixtures
 
 **Status:** ready-for-agent
 
