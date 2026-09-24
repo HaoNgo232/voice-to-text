@@ -299,13 +299,6 @@ impl AudioBuffer {
     pub fn to_opus_bytes(&self) -> Result<Vec<u8>, AudioError> {
         super::opus::encode_to_opus(self)
     }
-
-    /// Saves the current audio buffer as an Ogg Opus file.
-    pub fn save_opus_file<P: AsRef<Path>>(&self, path: P) -> Result<(), AudioError> {
-        let opus_bytes = self.to_opus_bytes()?;
-        std::fs::write(path, opus_bytes)?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -638,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn test_to_opus_bytes_and_save_file() {
+    fn test_to_opus_bytes() {
         let samples: Vec<i16> = (0..16000)
             .map(|i| ((i as f32 * 0.1).sin() * 16000.0) as i16)
             .collect();
@@ -646,11 +639,5 @@ mod tests {
 
         let opus_bytes = buf.to_opus_bytes().expect("encode opus");
         assert_eq!(&opus_bytes[..4], b"OggS");
-
-        let temp_dir = tempfile::tempdir().expect("tempdir");
-        let opus_path = temp_dir.path().join("test.opus");
-        buf.save_opus_file(&opus_path).expect("save opus file");
-        let read_bytes = std::fs::read(&opus_path).expect("read file");
-        assert_eq!(read_bytes, opus_bytes);
     }
 }

@@ -77,6 +77,7 @@ pub struct GroqConfig {
     pub connect_timeout: Duration,
     pub request_timeout: Duration,
     pub tcp_keepalive: Duration,
+    pub simulate_opus_failure: bool,
 }
 
 impl GroqConfig {
@@ -94,6 +95,7 @@ impl GroqConfig {
             connect_timeout: CONNECT_TIMEOUT,
             request_timeout: REQUEST_TIMEOUT,
             tcp_keepalive: TCP_KEEPALIVE,
+            simulate_opus_failure: false,
         }
     }
 
@@ -142,6 +144,11 @@ impl GroqConfig {
 
     pub fn with_tcp_keepalive(mut self, keepalive: Duration) -> Self {
         self.tcp_keepalive = keepalive;
+        self
+    }
+
+    pub fn with_simulate_opus_failure(mut self, simulate: bool) -> Self {
+        self.simulate_opus_failure = simulate;
         self
     }
 }
@@ -198,6 +205,23 @@ impl GroqWhisperAdapter {
     /// if FLAC encoding also fails.
     pub fn prepare_audio_payload(audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
         Self::encode_audio_payload(audio, |b| b.to_opus_bytes(), |b| b.to_flac_bytes())
+    }
+
+    /// Prepares the audio payload using instance configuration, allowing simulated failures during testing.
+    pub fn prepare_payload(&self, audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
+        if self.config.simulate_opus_failure {
+            Self::encode_audio_payload(
+                audio,
+                |_| {
+                    Err(crate::error::AudioError::OpusEncodeError(
+                        "Simulated Opus encoding failure for testing fallback".to_string(),
+                    ))
+                },
+                |b| b.to_flac_bytes(),
+            )
+        } else {
+            Self::prepare_audio_payload(audio)
+        }
     }
 
     /// Internal helper allowing custom Opus and FLAC encoders for testing fallback paths.
@@ -314,7 +338,7 @@ impl GroqWhisperAdapter {
 impl SpeechRecognizer for GroqWhisperAdapter {
     async fn transcribe(&self, audio: &AudioBuffer) -> Result<String, RecognizerError> {
         let t_start = std::time::Instant::now();
-        let payload = Self::prepare_audio_payload(audio)?;
+        let payload = self.prepare_payload(audio)?;
         let t_payload = t_start.elapsed();
 
         crate::android::log_info(

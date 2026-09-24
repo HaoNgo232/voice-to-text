@@ -476,12 +476,12 @@ async fn test_whole_turn_zero_respeaking_resilience_and_disk_recovery() {
 }
 
 #[tokio::test]
-async fn test_whole_turn_hermetic_groq_http_mock_server_flac_upload() {
+async fn test_whole_turn_hermetic_groq_http_mock_server_ogg_opus_upload() {
     let temp_cache = tempdir().expect("create hermetic tempdir");
     let speech_buf = load_speech_fixture();
 
     let expected_transcript =
-        "Văn bản tiếng Việt trích xuất thành công từ tệp FLAC nén gửi lên Groq Whisper Cloud.";
+        "Văn bản tiếng Việt trích xuất thành công từ tệp Ogg Opus nén gửi lên Groq Whisper Cloud.";
     let response_body = serde_json::json!({
         "text": expected_transcript
     })
@@ -514,7 +514,7 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_flac_upload() {
     engine.start_session().expect("start session");
     dynamic_source.push_samples(&speech_buf.samples);
 
-    // 4. Trigger release: flushes, compresses to FLAC, and sends HTTP multipart upload
+    // 4. Trigger release: flushes, compresses to Ogg Opus RFC 7845, and sends HTTP multipart upload
     let transcript = engine
         .trigger_release()
         .await
@@ -562,14 +562,18 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_flac_upload() {
         raw_str.contains("name=\"prompt\"\r\n\r\nKiểm thử âm thanh tiếng Việt"),
         "Must pass prompt context"
     );
+    assert!(
+        raw_str.contains("filename=\"audio.ogg\""),
+        "Form part filename must be audio.ogg"
+    );
 
-    // 6. Extract the actual uploaded binary audio payload and verify it's valid Ogg Opus
+    // 6. Extract the actual uploaded binary audio payload and verify it's valid Ogg Opus (RFC 7845)
     let uploaded_bytes = extract_multipart_file_bytes(&raw_request)
         .expect("Must extract uploaded audio payload from multipart form");
     assert_eq!(
         &uploaded_bytes[..4],
         b"OggS",
-        "Uploaded payload must be valid Ogg Opus"
+        "Uploaded payload must be valid Ogg Opus container starting with OggS"
     );
 
     let cursor = Cursor::new(&uploaded_bytes);
@@ -585,6 +589,102 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_flac_upload() {
     assert!(
         packet_count > 0,
         "Uploaded Ogg Opus stream must contain packets"
+    );
+}
+
+#[tokio::test]
+async fn test_whole_turn_hermetic_groq_http_mock_server_fallback_to_flac_on_opus_failure() {
+    let temp_cache = tempdir().expect("create hermetic tempdir");
+    let speech_buf = load_speech_fixture();
+
+    let expected_transcript =
+        "Văn bản tiếng Việt nhận diện thành công sau khi kích hoạt cơ chế fallback FLAC tự động.";
+    let response_body = serde_json::json!({
+        "text": expected_transcript
+    })
+    .to_string();
+
+    // 1. Spawn hermetic HTTP/1.1 mock server
+    let (mock_endpoint, server_handle) = spawn_mock_groq_server(200, "OK", &response_body).await;
+
+    // 2. Configure GroqWhisperAdapter pointing to mock endpoint with simulated Opus failure
+    let groq_config = GroqConfig::new("test_gsk_secure_token_12345")
+        .with_endpoint(mock_endpoint)
+        .with_model("whisper-large-v3-turbo")
+        .with_language("vi")
+        .with_temperature(0.0)
+        .with_prompt("Kiểm thử fallback FLAC khi lỗi Opus")
+        .with_simulate_opus_failure(true);
+
+    let groq_adapter = Arc::new(GroqWhisperAdapter::new(groq_config));
+    let injector = Arc::new(InMemoryRecordingInjector::new());
+
+    let dynamic_source = DynamicAudioSource::new(16000, 1);
+    let mut engine = DictationEngine::with_cache_dir(
+        Box::new(dynamic_source.clone()),
+        groq_adapter,
+        temp_cache.path(),
+    )
+    .expect("create dictation engine")
+    .with_injector(injector.clone());
+
+    // 3. Start whole-turn session and stream fixture speech
+    engine.start_session().expect("start session");
+    dynamic_source.push_samples(&speech_buf.samples);
+
+    // 4. Trigger release: Opus failure is simulated, engine falls back to FLAC
+    let transcript = engine
+        .trigger_release()
+        .await
+        .expect("trigger release with mock server on FLAC fallback");
+
+    assert_eq!(transcript, expected_transcript);
+    assert_eq!(injector.count(), 1);
+    assert_eq!(
+        injector.last_injected().as_deref(),
+        Some(expected_transcript)
+    );
+
+    // 5. Inspect the HTTP request received by mock server
+    let (headers, raw_request) = server_handle.await.expect("join server task");
+
+    assert!(
+        headers.contains("POST /v1/audio/transcriptions HTTP/1.1"),
+        "Must send POST to transcription path"
+    );
+
+    let raw_str = String::from_utf8_lossy(&raw_request);
+    assert!(
+        raw_str.contains("filename=\"audio.flac\""),
+        "Form part filename must be audio.flac when falling back to FLAC"
+    );
+
+    // 6. Extract the uploaded audio payload and verify it's valid FLAC
+    let uploaded_bytes = extract_multipart_file_bytes(&raw_request)
+        .expect("Must extract uploaded audio payload from multipart form");
+    assert!(
+        uploaded_bytes.len() > 4,
+        "Uploaded FLAC payload must not be empty"
+    );
+    assert_eq!(
+        &uploaded_bytes[..4],
+        b"fLaC",
+        "Uploaded payload must be valid FLAC starting with fLaC magic header"
+    );
+
+    // Verify FLAC decodes bit-for-bit with original speech fixture samples
+    let cursor = Cursor::new(&uploaded_bytes);
+    let mut reader = claxon::FlacReader::new(cursor).expect("Parse uploaded FLAC bytes");
+    assert_eq!(reader.streaminfo().sample_rate, 16000);
+    assert_eq!(reader.streaminfo().channels, 1);
+
+    let decoded_samples: Vec<i16> = reader
+        .samples()
+        .map(|s| s.expect("valid sample") as i16)
+        .collect();
+    assert_eq!(
+        decoded_samples, speech_buf.samples,
+        "Decoded FLAC samples must match original speech samples bit-for-bit"
     );
 }
 

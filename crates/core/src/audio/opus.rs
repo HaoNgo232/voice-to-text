@@ -11,17 +11,6 @@ pub const OPUS_FRAME_SIZE: usize = 320; // 20ms at 16kHz
 pub const OPUS_BITRATE_BPS: i32 = 24_000;
 pub const OPUS_GRANULE_SCALE: u32 = 3; // 48_000 / 16_000
 
-/// Extension trait providing `set_bitrate` on `OpusEncoder`.
-pub trait OpusEncoderExt {
-    fn set_bitrate(&mut self, bitrate_bps: i32);
-}
-
-impl OpusEncoderExt for OpusEncoder {
-    fn set_bitrate(&mut self, bitrate_bps: i32) {
-        self.bitrate_bps = bitrate_bps;
-    }
-}
-
 /// Encodes an `AudioBuffer` into an Ogg Opus byte stream at 16kHz mono and 24 kbps.
 ///
 /// Steps:
@@ -43,7 +32,7 @@ pub fn encode_to_opus(audio: &AudioBuffer) -> Result<Vec<u8>, AudioError> {
 
     let mut encoder = Encoder::new(OPUS_SAMPLE_RATE, OPUS_CHANNELS, Application::Voip)
         .map_err(|e| AudioError::OpusEncodeError(e.to_string()))?;
-    encoder.set_bitrate(OPUS_BITRATE_BPS);
+    encoder.bitrate_bps = OPUS_BITRATE_BPS;
 
     let head = OpusHead::for_encoder(&encoder, OPUS_SAMPLE_RATE as u32);
     let mut writer = OggOpusWriter::new(Vec::new(), head)
@@ -198,6 +187,61 @@ mod tests {
             "On real speech, Opus ({} bytes) must be at least 5x smaller than WAV ({} bytes)",
             opus.len(),
             wav.len()
+        );
+
+        // Verify all packets in fixture decode successfully
+        let mut reader = OggOpusReader::new(Cursor::new(&opus)).expect("parse Ogg Opus fixture");
+        let mut decoder = OpusDecoder::new(16_000, 1).expect("create OpusDecoder");
+        let mut out = vec![0i16; MAX_PACKET_SAMPLES];
+        let mut total_decoded = 0;
+        for packet in reader.packets() {
+            let p = packet.expect("valid packet");
+            let n = decoder
+                .decode_s16(&p.data, OPUS_FRAME_SIZE, &mut out)
+                .expect("decode packet");
+            total_decoded += n;
+        }
+        assert!(total_decoded >= buf.samples.len());
+    }
+
+    #[test]
+    fn test_to_opus_bytes_f32_decoder_roundtrip_with_trim() {
+        use opus_pure::Trim;
+
+        // 1.0 second of 440Hz sine wave (16,000 samples)
+        let samples: Vec<i16> = (0..16_000)
+            .map(|i| {
+                let t = i as f32 / 16_000.0;
+                ((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.8 * 32767.0) as i16
+            })
+            .collect();
+        let buf = AudioBuffer::new(16_000, 1, samples);
+
+        let opus_bytes = buf.to_opus_bytes().expect("Opus encode should succeed");
+        assert_eq!(&opus_bytes[..4], b"OggS");
+
+        let mut reader = OggOpusReader::new(Cursor::new(&opus_bytes)).expect("parse Ogg Opus");
+        let decoded_head = reader.head().clone();
+        assert_eq!(decoded_head.channel_count, 1);
+        assert_eq!(decoded_head.input_sample_rate, 16_000);
+
+        let mut decoder = decoded_head.decoder(16_000).expect("create float decoder");
+        let mut trim = Trim::new(&decoded_head, 16_000, 1).expect("create trim");
+        let mut frame_buf = vec![0.0f32; MAX_PACKET_SAMPLES];
+        let mut decoded_audio = Vec::new();
+
+        for packet in reader.packets() {
+            let p = packet.expect("valid packet");
+            let n = decoder
+                .decode(&p.data, MAX_PACKET_SAMPLES, &mut frame_buf)
+                .expect("decode packet");
+            decoded_audio.extend_from_slice(trim.keep(&p, &frame_buf[..n]));
+        }
+
+        assert!(
+            decoded_audio.len() > 15_000,
+            "Decoded sample count {} too low",
+            decoded_audio.len()
         );
     }
 
