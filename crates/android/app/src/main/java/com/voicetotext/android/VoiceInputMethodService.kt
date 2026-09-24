@@ -100,6 +100,13 @@ open class VoiceInputMethodService : InputMethodService() {
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
         super.onConfigureWindow(win, isFullscreen, isCandidatesOnly)
         applyNavigationBarTheme(win)
+        ViewCompat.setOnApplyWindowInsetsListener(win.decorView) { _, insets ->
+            val navBottom = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.systemBars()
+            ).bottom
+            applyBottomPadding(navBottom)
+            insets
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -117,6 +124,84 @@ open class VoiceInputMethodService : InputMethodService() {
         }
     }
 
+    /**
+     * Robust navigation bar height calculation with multi-tier fallback:
+     * 1. Window insets from rootView or decorView (navigationBars or systemBars).
+     * 2. System resource identifier "navigation_bar_height" (e.g. 122px on Realme 3-button mode).
+     * 3. Static fallback: 48dp * density.
+     */
+    open fun getNavigationBarHeight(): Int {
+        val insets = (rootView?.let { ViewCompat.getRootWindowInsets(it) }
+            ?: window?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) })
+        val insetsBottom = insets?.getInsets(
+            WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.systemBars()
+        )?.bottom ?: 0
+        if (insetsBottom > 0) return insetsBottom
+
+        val res = try {
+            resources
+        } catch (_: Exception) {
+            null
+        }
+
+        val resourceId = try {
+            res?.getIdentifier("navigation_bar_height", "dimen", "android") ?: 0
+        } catch (_: Exception) {
+            0
+        }
+
+        if (resourceId > 0 && res != null) {
+            try {
+                return res.getDimensionPixelSize(resourceId)
+            } catch (_: Exception) {}
+        }
+
+        val density = try {
+            res?.displayMetrics?.density ?: 1f
+        } catch (_: Exception) {
+            1f
+        }
+        return (48 * density).toInt()
+    }
+
+    /**
+     * Applies robust bottom padding to the root layout so that the entire IME UI
+     * floats completely above the system navigation bar (3-button mode or gesture bar).
+     */
+    fun applyBottomPadding(navBottom: Int = 0) {
+        val view = rootView ?: return
+        val res = try {
+            resources
+        } catch (_: Exception) {
+            null
+        }
+        val density = try {
+            res?.displayMetrics?.density ?: 1f
+        } catch (_: Exception) {
+            1f
+        }
+        val dp8 = (8 * density).toInt()
+        val dp16 = (16 * density).toInt()
+
+        val bottomNav = if (navBottom > 0) navBottom else getNavigationBarHeight()
+        val totalBottom = bottomNav + dp16
+
+        val insets = (rootView?.let { ViewCompat.getRootWindowInsets(it) }
+            ?: window?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) })
+        val navBars = insets?.getInsets(
+            WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.systemBars()
+        )
+        val leftInset = navBars?.left ?: 0
+        val rightInset = navBars?.right ?: 0
+
+        view.updatePadding(
+            left = dp16 + leftInset,
+            top = dp8,
+            right = dp16 + rightInset,
+            bottom = totalBottom
+        )
+    }
+
     override fun onCreateInputView(): View {
         val density = resources.displayMetrics.density
         val dp8 = (8 * density).toInt()
@@ -124,31 +209,32 @@ open class VoiceInputMethodService : InputMethodService() {
         val dp16 = (16 * density).toInt()
         val dp20 = (20 * density).toInt()
 
+        val initialBottomPadding = getNavigationBarHeight() + dp16
+
         // Root container with warm bone background (#F7F6F3)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp16, dp8, dp16, dp16)
+            setPadding(dp16, dp8, dp16, initialBottomPadding)
             setBackgroundColor(ImeUiHelper.COLOR_BACKGROUND)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
+        rootView = layout
 
-        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
-            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            view.updatePadding(
-                left = dp16 + navBars.left,
-                top = dp8,
-                right = dp16 + navBars.right,
-                bottom = dp16 + navBars.bottom
-            )
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { _, insets ->
+            val navBottom = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.systemBars()
+            ).bottom
+            applyBottomPadding(navBottom)
             insets
         }
 
         layout.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 applyNavigationBarTheme(window?.window)
+                applyBottomPadding()
                 ViewCompat.requestApplyInsets(v)
             }
             override fun onViewDetachedFromWindow(v: View) {}
@@ -307,6 +393,7 @@ open class VoiceInputMethodService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         applyNavigationBarTheme(window?.window)
+        applyBottomPadding()
         rootView?.let { ViewCompat.requestApplyInsets(it) }
         currentInputConnection?.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
         statusTextView?.text = "Sẵn sàng"

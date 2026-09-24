@@ -479,4 +479,16 @@ class VoiceImeAudioAndInjectionTest {
         assertEquals(2, fakeIc.beginBatchEditCount)
         assertEquals(2, fakeIc.endBatchEditCount)
     }
+
+    @Test
+    fun testNavigationBarHeightFallbackAndApplyPadding() {
+        val service = VoiceInputMethodService()
+        // When unattached or insets missing, getNavigationBarHeight fallback returns >= 48px
+        val navHeight = service.getNavigationBarHeight()
+        assertTrue("Fallback navigation bar height must be at least 48px", navHeight >= 48)
+
+        // Calling applyBottomPadding with navBottom == 0 or > 0 does not throw even without rootView
+        service.applyBottomPadding(0)
+        service.applyBottomPadding(122)
+    }
 }
