@@ -37,6 +37,7 @@ class LiveAudioRecorder(
     private val isRunning = AtomicBoolean(false)
     private var recordingJob: Job? = null
     private var audioRecord: AudioRecord? = null
+    private var activeListener: AudioCaptureListener? = null
 
     @SuppressLint("MissingPermission")
     override fun startCapture(listener: AudioCaptureListener): Boolean {
@@ -101,6 +102,7 @@ class LiveAudioRecorder(
 
         audioRecord = record
         isRunning.set(true)
+        activeListener = listener
 
         recordingJob = CoroutineScope(ioDispatcher).launch {
             val buffer = ByteArray(1024) // ~32ms chunks at 16kHz mono 16-bit
@@ -136,10 +138,33 @@ class LiveAudioRecorder(
     override fun stopCapture() {
         if (!isRunning.get()) return
         isRunning.set(false)
+
+        audioRecord?.let { record ->
+            try {
+                if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    record.stop()
+                }
+                // Drain any trailing samples remaining in AudioRecord's internal buffer
+                val drainBuffer = ByteArray(1024)
+                while (true) {
+                    val readBytes = record.read(drainBuffer, 0, drainBuffer.size, AudioRecord.READ_NON_BLOCKING)
+                    if (readBytes > 0) {
+                        val chunk = drainBuffer.copyOf(readBytes)
+                        activeListener?.onPcmChunk(chunk)
+                    } else {
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Lỗi khi xả bộ đệm âm thanh còn lại", e)
+            }
+        }
+
         recordingJob?.cancel()
         recordingJob = null
         cleanupInternal()
-        Log.i(TAG, "Audio capture stopped")
+        activeListener = null
+        Log.i(TAG, "Audio capture stopped and trailing buffer drained")
     }
 
     override fun isCapturing(): Boolean = isRunning.get()

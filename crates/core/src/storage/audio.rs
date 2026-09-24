@@ -137,6 +137,24 @@ impl AudioBufferStorage {
         Ok(files)
     }
 
+    /// Returns the session ID and path to the most recent audio file in the cache directory, if any.
+    pub fn latest_audio_file(&self) -> Result<Option<(String, PathBuf)>, StorageError> {
+        let files = self.list_audio_files()?;
+        if let Some(latest) = files.last() {
+            let stem = latest
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let session_id = stem
+                .split_once('_')
+                .map(|(_, id)| id.to_string())
+                .unwrap_or_else(|| stem.to_string());
+            Ok(Some((session_id, latest.clone())))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Calculates total size in bytes of all cached audio buffer files.
     pub fn cache_size(&self) -> Result<u64, StorageError> {
         let mut total = 0;

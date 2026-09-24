@@ -180,34 +180,48 @@ impl DictationEngine {
 
     /// Re-submits the preserved audio buffer from the most recent session
     /// without requiring the user to re-speak.
+    ///
+    /// Even if the engine in-memory state was cleared or recreated, it seamlessly
+    /// recovers the most recently cached audio buffer from the 24-hour disk cache.
     /// If successful, saves the result into Transcription History.
     pub async fn retry_last(&mut self) -> Result<String, DictationError> {
-        let last = self
-            .last_session
-            .as_ref()
-            .ok_or(DictationError::NoPreviousSession)?;
-
-        // Prioritize loading from persisted disk buffer if present, otherwise use in-memory buffer
-        let audio = if last.audio_file_path.exists() {
-            self.storage
-                .load_audio(&last.audio_file_path)
-                .unwrap_or_else(|_| last.audio_buffer.clone())
-        } else {
-            last.audio_buffer.clone()
+        let (session_id, audio_path, audio) = match self.last_session.as_ref() {
+            Some(last) => {
+                let audio = if last.audio_file_path.exists() {
+                    self.storage
+                        .load_audio(&last.audio_file_path)
+                        .unwrap_or_else(|_| last.audio_buffer.clone())
+                } else {
+                    last.audio_buffer.clone()
+                };
+                (last.session_id.clone(), last.audio_file_path.clone(), audio)
+            }
+            None => {
+                // Recover from the most recently saved audio buffer on disk
+                if let Ok(Some((session_id, path))) = self.storage.latest_audio_file() {
+                    let audio = self.storage.load_audio(&path)?;
+                    (session_id, path, audio)
+                } else {
+                    return Err(DictationError::NoPreviousSession);
+                }
+            }
         };
-
-        let session_id = last.session_id.clone();
-        let audio_path = last.audio_file_path.clone();
 
         match self.recognizer.transcribe(&audio).await {
             Ok(transcript) => {
                 let duration_sec = audio.duration_seconds();
                 self.storage.record_success(
                     &session_id,
-                    Some(audio_path),
+                    Some(audio_path.clone()),
                     duration_sec,
                     &transcript,
                 )?;
+
+                self.last_session = Some(LastSession {
+                    session_id,
+                    audio_buffer: audio,
+                    audio_file_path: audio_path,
+                });
 
                 if let Some(ref injector) = self.injector {
                     injector.inject(&transcript).await?;
@@ -215,8 +229,25 @@ impl DictationEngine {
 
                 Ok(transcript)
             }
-            Err(err) => Err(DictationError::Recognizer(err)),
+            Err(err) => {
+                self.last_session = Some(LastSession {
+                    session_id,
+                    audio_buffer: audio,
+                    audio_file_path: audio_path,
+                });
+                Err(DictationError::Recognizer(err))
+            }
         }
+    }
+
+    /// Returns a reference to the last session info if any.
+    pub fn last_session(&self) -> Option<&LastSession> {
+        self.last_session.as_ref()
+    }
+
+    /// Returns the session ID of the last dictation session if any.
+    pub fn last_session_id(&self) -> Option<&str> {
+        self.last_session.as_ref().map(|s| s.session_id.as_str())
     }
 
     /// Returns a reference to the last captured audio buffer if any.
@@ -376,5 +407,130 @@ mod tests {
 
         // Storage and audio buffer are still preserved despite injection failure!
         assert!(engine.last_audio().is_some());
+    }
+
+    #[tokio::test]
+    async fn test_full_turn_session_capture_and_guaranteed_flush() {
+        use crate::audio::DynamicAudioSource;
+
+        let temp_dir = tempdir().expect("tempdir");
+        let source = DynamicAudioSource::new(16000, 1);
+        let expected_text = "Toàn bộ phiên thu âm được lưu trọn vẹn không mất chữ cuối.";
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_canned_text(expected_text));
+        let injector = Arc::new(crate::injector::InMemoryRecordingInjector::new());
+
+        let mut engine =
+            DictationEngine::with_cache_dir(Box::new(source.clone()), recognizer, temp_dir.path())
+                .expect("engine")
+                .with_injector(injector.clone());
+
+        // 1. Start dictation session (full turn capture)
+        engine.start_recording().expect("start recording");
+        assert!(engine.is_recording());
+
+        // 2. Stream chunk 1 (leading speech: 1000 samples)
+        let chunk1: Vec<i16> = (1..=1000).collect();
+        source.push_samples(&chunk1);
+
+        // 3. Stream chunk 2 (middle speech: 2000 samples)
+        let chunk2: Vec<i16> = (1001..=3000).collect();
+        source.push_samples(&chunk2);
+
+        // 4. Stream chunk 3 (trailing speech right before stop: 500 samples)
+        let chunk3: Vec<i16> = (3001..=3500).collect();
+        source.push_samples(&chunk3);
+
+        // 5. Finalize session (stop and transcribe)
+        let transcript = engine
+            .stop_and_transcribe()
+            .await
+            .expect("stop and transcribe");
+        assert_eq!(transcript, expected_text);
+        assert!(!engine.is_recording());
+
+        // 6. Verify zero trailing truncation: all 3500 samples are present in memory buffer
+        let last_audio = engine.last_audio().expect("last audio");
+        assert_eq!(last_audio.samples.len(), 3500);
+        let expected_samples: Vec<i16> = (1..=3500).collect();
+        assert_eq!(last_audio.samples, expected_samples);
+
+        // 7. Verify audio buffer was safely saved to disk before calling recognizer
+        let saved_path = engine.last_audio_path().expect("audio path");
+        assert!(saved_path.exists());
+        let disk_audio = engine.storage().load_audio(saved_path).expect("load audio");
+        assert_eq!(disk_audio.samples, expected_samples);
+
+        // 8. Verify history record has valid session ID, audio path, and duration
+        let history = engine.history();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].transcript_text, expected_text);
+        assert_eq!(history[0].audio_file_path, Some(saved_path.to_path_buf()));
+        assert_eq!(history[0].duration_sec, 3500.0 / 16000.0);
+
+        // 9. Verify injector received the complete transcript
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(expected_text));
+    }
+
+    #[tokio::test]
+    async fn test_retry_from_disk_cache_after_engine_recreation() {
+        use crate::audio::DynamicAudioSource;
+
+        let temp_dir = tempdir().expect("tempdir");
+        let source1 = DynamicAudioSource::new(16000, 1);
+        let recognizer_failing = Arc::new(FakeSpeechRecognizer::with_error("Network timeout"));
+
+        let mut engine1 = DictationEngine::with_cache_dir(
+            Box::new(source1.clone()),
+            recognizer_failing,
+            temp_dir.path(),
+        )
+        .expect("engine 1");
+
+        // Start session and push audio samples
+        engine1.start_recording().expect("start");
+        let samples: Vec<i16> = (100..=500).collect();
+        source1.push_samples(&samples);
+
+        // First attempt fails with network error
+        let result = engine1.stop_and_transcribe().await;
+        assert!(result.is_err());
+
+        // Audio must be safely retained on disk
+        let saved_path = engine1.last_audio_path().expect("saved path").to_path_buf();
+        assert!(saved_path.exists());
+
+        // Simulate complete engine restart / memory clearing
+        drop(engine1);
+
+        // Recreate new engine pointing to the same cache directory
+        let source2 = DynamicAudioSource::new(16000, 1);
+        let recovered_text = "Thử lại thành công từ bộ đệm trên đĩa.";
+        let recognizer_ok = Arc::new(FakeSpeechRecognizer::with_canned_text(recovered_text));
+
+        let mut engine2 =
+            DictationEngine::with_cache_dir(Box::new(source2), recognizer_ok, temp_dir.path())
+                .expect("engine 2");
+
+        // In-memory last_session is None on new instance
+        assert!(engine2.last_session().is_none());
+
+        // retry_last() should seamlessly recover the saved audio buffer from disk!
+        let retried = engine2
+            .retry_last()
+            .await
+            .expect("retry_last from disk cache must succeed");
+        assert_eq!(retried, recovered_text);
+
+        // Now last_session is populated on engine2
+        assert!(engine2.last_session().is_some());
+        assert_eq!(engine2.last_audio().expect("last audio").samples, samples);
+        assert_eq!(engine2.last_audio_path(), Some(saved_path.as_path()));
+
+        // History now records the success
+        let history = engine2.history();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].transcript_text, recovered_text);
+        assert_eq!(history[0].audio_file_path, Some(saved_path));
     }
 }

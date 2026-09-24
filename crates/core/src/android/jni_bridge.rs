@@ -50,20 +50,20 @@ impl AndroidAudioSource {
     #[allow(unknown_lints)]
     #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_pcm_bytes(&self, bytes: &[u8]) {
+        let chunk: Vec<i16> = bytes
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        let mut samples = self.samples.lock().unwrap();
         if self.is_recording.load(Ordering::SeqCst) {
-            let chunk: Vec<i16> = bytes
-                .chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]]))
-                .collect();
-            let mut samples = self.samples.lock().unwrap();
             samples.extend(chunk);
         }
     }
 
     /// Appends 16-bit audio samples directly.
     pub fn push_pcm_samples(&self, new_samples: &[i16]) {
+        let mut samples = self.samples.lock().unwrap();
         if self.is_recording.load(Ordering::SeqCst) {
-            let mut samples = self.samples.lock().unwrap();
             samples.extend_from_slice(new_samples);
         }
     }
@@ -81,15 +81,21 @@ impl AndroidAudioSource {
 
 impl AudioSource for AndroidAudioSource {
     fn start(&mut self) -> Result<(), AudioError> {
+        let mut samples = self.samples.lock().unwrap();
+        samples.clear();
         self.is_recording.store(true, Ordering::SeqCst);
-        self.samples.lock().unwrap().clear();
         Ok(())
     }
 
     fn stop(&mut self) -> Result<AudioBuffer, AudioError> {
+        let mut lock = self.samples.lock().unwrap();
         self.is_recording.store(false, Ordering::SeqCst);
-        let samples = self.samples.lock().unwrap().clone();
-        Ok(AudioBuffer::new(self.sample_rate, self.channels, samples))
+        let samples = std::mem::take(&mut *lock);
+        if samples.is_empty() {
+            return Err(AudioError::EmptyBuffer);
+        }
+        let raw = AudioBuffer::new(self.sample_rate, self.channels, samples);
+        Ok(raw.to_16k_mono())
     }
 
     fn is_recording(&self) -> bool {

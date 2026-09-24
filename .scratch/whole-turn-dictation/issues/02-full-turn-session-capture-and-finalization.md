@@ -7,9 +7,9 @@ Refactor the core dictation engine to record the user's speech continuously as a
 
 **Status:** ready-for-agent
 
-- [ ] The dictation engine captures incoming audio continuously across the entire session without fragmenting into disconnected speech chunks.
-- [ ] Stopping a session immediately flushes all buffered and in-flight audio samples into the session buffer so trailing speech is never truncated.
-- [ ] The entire session audio is preserved in the local 24-hour rolling disk cache associated with a unique session ID.
-- [ ] Speech recognition receives the complete turn, preserving full acoustic and linguistic context for high Vietnamese transcription accuracy.
-- [ ] The retry mechanism allows re-submitting the preserved session audio buffer from disk with zero re-speaking.
-- [ ] Unit and integration tests verify that all samples pushed prior to stopping are present in the finalized audio buffer and transcription records.
+- [x] The dictation engine captures incoming audio continuously across the entire session without fragmenting into disconnected speech chunks.
+- [x] Stopping a session immediately flushes all buffered and in-flight audio samples into the session buffer so trailing speech is never truncated.
+- [x] The entire session audio is preserved in the local 24-hour rolling disk cache associated with a unique session ID.
+- [x] Speech recognition receives the complete turn, preserving full acoustic and linguistic context for high Vietnamese transcription accuracy.
+- [x] The retry mechanism allows re-submitting the preserved session audio buffer from disk with zero re-speaking.
+- [x] Unit and integration tests verify that all samples pushed prior to stopping are present in the finalized audio buffer and transcription records.

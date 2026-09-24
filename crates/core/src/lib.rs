@@ -14,8 +14,8 @@ pub use android::{
     OverlayAnchorBounds, PermissionState, SttEngineInfo,
 };
 pub use audio::{
-    AudioBuffer, AudioChunk, AudioSource, CpalAudioSource, VadChunker, VadConfig,
-    WavFileAudioSource,
+    AudioBuffer, AudioChunk, AudioSource, CpalAudioSource, DynamicAudioSource, VadChunker,
+    VadConfig, WavFileAudioSource,
 };
 pub use engine::DictationEngine;
 pub use error::{AudioError, DictationError, InjectionError, RecognizerError, StorageError};

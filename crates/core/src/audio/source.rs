@@ -219,8 +219,12 @@ impl AudioSource for CpalAudioSource {
             // Wait until stop signal is received
             let _ = stop_rx.recv();
 
-            // Explicitly drop stream inside the thread where it was allocated
+            // Pause stream first to flush buffer, then drop stream
+            let _ = stream.pause();
             drop(stream);
+
+            // Mark flag as false AFTER stream has completely halted
+            recording.store(false, Ordering::SeqCst);
 
             Ok(())
         });
@@ -247,8 +251,6 @@ impl AudioSource for CpalAudioSource {
     }
 
     fn stop(&mut self) -> Result<AudioBuffer, AudioError> {
-        self.recording.store(false, Ordering::SeqCst);
-
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
         }
@@ -256,6 +258,8 @@ impl AudioSource for CpalAudioSource {
         if let Some(handle) = self.worker_handle.take() {
             let _ = handle.join();
         }
+
+        self.recording.store(false, Ordering::SeqCst);
 
         let samples = {
             let mut lock = self
@@ -274,6 +278,90 @@ impl AudioSource for CpalAudioSource {
 
         let raw_buffer = AudioBuffer::new(sample_rate, channels, samples);
         Ok(raw_buffer.to_16k_mono())
+    }
+
+    fn is_recording(&self) -> bool {
+        self.recording.load(Ordering::SeqCst)
+    }
+}
+
+/// Thread-safe in-memory streaming audio source that can be continuously fed
+/// with PCM samples or bytes, ensuring that all in-flight samples pushed before stop
+/// are fully captured without trailing truncation.
+#[derive(Clone)]
+pub struct DynamicAudioSource {
+    samples: Arc<Mutex<Vec<i16>>>,
+    recording: Arc<AtomicBool>,
+    sample_rate: u32,
+    channels: u16,
+}
+
+impl Default for DynamicAudioSource {
+    fn default() -> Self {
+        Self::new(16000, 1)
+    }
+}
+
+impl DynamicAudioSource {
+    pub fn new(sample_rate: u32, channels: u16) -> Self {
+        Self {
+            samples: Arc::new(Mutex::new(Vec::new())),
+            recording: Arc::new(AtomicBool::new(false)),
+            sample_rate,
+            channels,
+        }
+    }
+
+    /// Appends 16-bit PCM samples directly.
+    /// Only appends when recording is active.
+    pub fn push_samples(&self, new_samples: &[i16]) {
+        let mut lock = self.samples.lock().unwrap();
+        if self.recording.load(Ordering::SeqCst) {
+            lock.extend_from_slice(new_samples);
+        }
+    }
+
+    /// Appends raw little-endian 16-bit PCM byte chunk.
+    /// Only appends when recording is active.
+    pub fn push_pcm_bytes(&self, bytes: &[u8]) {
+        let chunk: Vec<i16> = bytes
+            .chunks_exact(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        let mut lock = self.samples.lock().unwrap();
+        if self.recording.load(Ordering::SeqCst) {
+            lock.extend(chunk);
+        }
+    }
+
+    /// Returns the number of samples collected so far.
+    pub fn sample_count(&self) -> usize {
+        self.samples.lock().unwrap().len()
+    }
+
+    /// Clears any buffered samples.
+    pub fn clear(&self) {
+        self.samples.lock().unwrap().clear();
+    }
+}
+
+impl AudioSource for DynamicAudioSource {
+    fn start(&mut self) -> Result<(), AudioError> {
+        let mut lock = self.samples.lock().unwrap();
+        lock.clear();
+        self.recording.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<AudioBuffer, AudioError> {
+        let mut lock = self.samples.lock().unwrap();
+        self.recording.store(false, Ordering::SeqCst);
+        let samples = std::mem::take(&mut *lock);
+        if samples.is_empty() {
+            return Err(AudioError::EmptyBuffer);
+        }
+        let raw = AudioBuffer::new(self.sample_rate, self.channels, samples);
+        Ok(raw.to_16k_mono())
     }
 
     fn is_recording(&self) -> bool {
