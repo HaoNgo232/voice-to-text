@@ -401,6 +401,24 @@ open class VoiceInputMethodService : InputMethodService() {
         return layout
     }
 
+    /**
+     * Always evaluate input view shown as true to guarantee that the Voice IME
+     * UI card is consistently drawn whenever the IME is selected or switched to.
+     */
+    override fun onEvaluateInputViewShown(): Boolean = true
+
+    /**
+     * Always return false for fullscreen extract mode to prevent Android from
+     * switching into a fullscreen extract editor that obscures the custom Voice IME UI card.
+     */
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    /**
+     * Guarantee that the Voice IME UI is presented whenever requested, even without
+     * the SHOW_EXPLICIT flag (e.g. when switched to from another input method).
+     */
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean = true
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
 
@@ -410,7 +428,11 @@ open class VoiceInputMethodService : InputMethodService() {
         applyNavigationBarTheme(window?.window)
         applyBottomPadding()
         rootView?.let { ViewCompat.requestApplyInsets(it) }
-        currentInputConnection?.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
+        try {
+            currentInputConnection?.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to request cursor updates in onStartInputView", e)
+        }
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.INVISIBLE
         openSettingsButton?.visibility = View.GONE
@@ -771,7 +793,11 @@ open class VoiceInputMethodService : InputMethodService() {
             } finally {
                 ic.endBatchEdit()
             }
-            ic.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
+            try {
+                ic.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to request cursor updates after commit", e)
+            }
             Log.i(TAG, "Committed text atomically into InputConnection: $text")
             true
         } else {

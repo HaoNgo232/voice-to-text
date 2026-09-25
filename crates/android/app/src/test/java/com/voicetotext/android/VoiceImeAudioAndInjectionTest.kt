@@ -178,6 +178,7 @@ class VoiceImeAudioAndInjectionTest {
         var endBatchEditCount: Int = 0
         var finishComposingTextCalled: Boolean = false
         var wasInBatchDuringCommit: Boolean = false
+        var shouldThrowOnRequestCursorUpdates: Boolean = false
         val callOrder = mutableListOf<String>()
 
         val instance: android.view.inputmethod.InputConnection = java.lang.reflect.Proxy.newProxyInstance(
@@ -211,6 +212,9 @@ class VoiceImeAudioAndInjectionTest {
                     true
                 }
                 "requestCursorUpdates" -> {
+                    if (shouldThrowOnRequestCursorUpdates) {
+                        throw SecurityException("Simulated security/IPC failure in requestCursorUpdates")
+                    }
                     requestedCursorUpdates = (args?.get(0) as? Int) ?: 0
                     callOrder.add("requestCursorUpdates")
                     true
@@ -747,5 +751,87 @@ class VoiceImeAudioAndInjectionTest {
         assertFalse("Audio capture should be stopped", fakeRecorder.isCapturing())
         assertFalse("A new session should NOT be started", engine.isListening())
     }
+
+    @Test
+    fun testOnShowInputRequestedAndEvaluationGuaranteesUiPresentation() {
+        val service = VoiceInputMethodService()
+
+        // 1. onEvaluateInputViewShown must unconditionally return true so Voice IME is always drawn
+        assertTrue(
+            "onEvaluateInputViewShown must always return true to guarantee UI is drawn",
+            service.onEvaluateInputViewShown()
+        )
+
+        // 2. onEvaluateFullscreenMode must unconditionally return false to prevent fullscreen extraction mode
+        assertFalse(
+            "onEvaluateFullscreenMode must always return false to keep card UI visible",
+            service.onEvaluateFullscreenMode()
+        )
+
+        // 3. onShowInputRequested without SHOW_EXPLICIT flag (flags = 0, configChange = false):
+        // In default Android InputMethodService, this returns false when !onEvaluateFullscreenMode() && !configChange,
+        // causing keyboard switching from primary IME to silently fail to show the Voice IME view.
+        // With our override, it must return true unconditionally.
+        assertTrue(
+            "onShowInputRequested(0, false) must return true when switching from primary keyboard",
+            service.onShowInputRequested(0, false)
+        )
+        assertTrue(
+            "onShowInputRequested with arbitrary flags must return true",
+            service.onShowInputRequested(android.view.inputmethod.InputMethod.SHOW_FORCED, false)
+        )
+        assertTrue(
+            "onShowInputRequested during configChange must return true",
+            service.onShowInputRequested(0, true)
+        )
+    }
+
+    @Test
+    fun testRequestCursorUpdatesExceptionDoesNotCrashOnStartInputView() {
+        val fakeIc = FakeInputConnection()
+        fakeIc.shouldThrowOnRequestCursorUpdates = true
+
+        val fakePrefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = mutableMapOf<String, Any>()
+            override fun getString(key: String?, defValue: String?): String? = defValue ?: "test_key"
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = defValue
+            override fun getLong(key: String?, defValue: Long): Long = defValue
+            override fun getFloat(key: String?, defValue: Float): Float = defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+            override fun contains(key: String?): Boolean = false
+            override fun edit(): android.content.SharedPreferences.Editor = throw UnsupportedOperationException()
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+
+        val service = object : VoiceInputMethodService() {
+            override fun getCurrentInputConnection(): android.view.inputmethod.InputConnection? = fakeIc.instance
+            override fun getSystemService(name: String): Any? = null
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences = fakePrefs
+            override fun hasRecordAudioPermission(): Boolean = true
+            override fun isAutoSwitchBackEnabled(): Boolean = false
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        // Trigger onStartInputView with an InputConnection that throws on requestCursorUpdates
+        var crashed = false
+        try {
+            service.onStartInputView(android.view.inputmethod.EditorInfo(), false)
+        } catch (t: Throwable) {
+            crashed = true
+        }
+
+        assertFalse("onStartInputView must not crash when requestCursorUpdates throws", crashed)
+        assertFalse("Service must be in clean non-error state", service.isProcessing)
+        assertEquals("Sẵn sàng", service.currentStatus)
+
+        // Also verify commitTextToInput remains resilient when requestCursorUpdates throws
+        val commitSuccess = service.commitTextToInput("Kiểm tra an toàn", fakeIc.instance)
+        assertTrue("commitTextToInput must succeed even if requestCursorUpdates fails", commitSuccess)
+        assertEquals("Kiểm tra an toàn", fakeIc.committedText)
+    }
 }
+
 
