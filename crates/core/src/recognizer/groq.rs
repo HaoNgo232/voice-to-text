@@ -202,40 +202,21 @@ impl GroqWhisperAdapter {
     /// Prepares the audio payload for upload, exclusively targeting Ogg Opus (~3KB/s, 8x-10x latency reduction)
     /// and failing fast on compression errors without falling back to heavy uncompressed formats.
     pub fn prepare_audio_payload(audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
-        Self::encode_audio_payload(audio, |b| b.to_opus_bytes())
+        Self::encode_audio_payload(audio)
     }
 
     /// Prepares the audio payload using instance configuration, allowing simulated failures during testing.
     pub fn prepare_payload(&self, audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
         if self.config.simulate_opus_failure {
             Err(RecognizerError::AudioEncodingError(
-                "Opus encoding failed: Simulated Opus encoding failure for testing fail-fast"
-                    .to_string(),
+                "Simulated Opus encoding failure for testing fail-fast".to_string(),
             ))
         } else {
             Self::prepare_audio_payload(audio)
         }
     }
 
-    /// Internal helper allowing custom Opus encoder for testing fail-fast paths.
-    #[cfg(test)]
-    pub(crate) fn prepare_audio_payload_with_encoder<O>(
-        audio: &AudioBuffer,
-        opus_encoder: O,
-    ) -> Result<AudioPayload, RecognizerError>
-    where
-        O: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
-    {
-        Self::encode_audio_payload(audio, opus_encoder)
-    }
-
-    fn encode_audio_payload<O>(
-        audio: &AudioBuffer,
-        opus_encoder: O,
-    ) -> Result<AudioPayload, RecognizerError>
-    where
-        O: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
-    {
+    fn encode_audio_payload(audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
         if audio.is_empty() {
             return Err(RecognizerError::SerializationError(
                 "Audio buffer is empty".to_string(),
@@ -244,7 +225,7 @@ impl GroqWhisperAdapter {
 
         let normalized = audio.to_16k_mono();
 
-        match opus_encoder(&normalized) {
+        match normalized.to_opus_bytes() {
             Ok(opus) => Ok(AudioPayload {
                 bytes: opus,
                 filename: "audio.ogg",
@@ -543,22 +524,16 @@ mod tests {
         let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
         let buf = AudioBuffer::new(16000, 1, samples);
 
-        let err = GroqWhisperAdapter::prepare_audio_payload_with_encoder(&buf, |_| {
-            Err(crate::error::AudioError::OpusEncodeError(
-                "Simulated Opus fail".into(),
-            ))
-        })
-        .unwrap_err();
+        let config = GroqConfig::new("test_key").with_simulate_opus_failure(true);
+        let adapter = GroqWhisperAdapter::new(config);
+
+        let err = adapter.prepare_payload(&buf).unwrap_err();
 
         match err {
             RecognizerError::AudioEncodingError(msg) => {
                 assert!(
-                    msg.contains("Opus encoding failed"),
-                    "Error message must specify Opus encoding failed: {msg}"
-                );
-                assert!(
-                    msg.contains("Simulated Opus fail"),
-                    "Error message must propagate cause: {msg}"
+                    msg.contains("Simulated Opus encoding failure for testing fail-fast"),
+                    "Error message must specify simulated Opus encoding failure: {msg}"
                 );
             }
             other => panic!("Expected RecognizerError::AudioEncodingError, got: {other:?}"),

@@ -98,6 +98,20 @@ describe('Frontend Components Unit Tests', () => {
       expect(screen.getByText('Lỗi phiên âm')).toBeInTheDocument();
     });
 
+    it('renders [Lỗi nén âm thanh] title on Error state when errorMessage indicates audio encoding error', () => {
+      const { container } = render(
+        <DictationPill
+          state="Error"
+          secondsElapsed={0}
+          hotkey="ctrl+space"
+          errorMessage="Audio encoding error: Opus encoding failed: Invalid frame rate"
+        />
+      );
+      const pill = container.querySelector('.dictation-pill');
+      expect(pill).toHaveClass('state-error');
+      expect(screen.getByText('Lỗi nén âm thanh')).toBeInTheDocument();
+    });
+
     it('triggers onStop and onCancel callbacks when buttons are clicked', () => {
       const onStopMock = vi.fn();
       const onCancelMock = vi.fn();
@@ -494,11 +508,37 @@ describe('Frontend Components Unit Tests', () => {
       const bar = screen.getByTestId('floating-dictation-bar');
       expect(bar).toHaveClass('state-retry');
       expect(screen.getByText('Lỗi nén âm thanh')).toBeInTheDocument();
+      expect(screen.getByTestId('f-bar-status')).toHaveAttribute(
+        'title',
+        'Lỗi nén âm thanh: Không thể nén Opus (Invalid packet structure)'
+      );
 
       const retryBtn = screen.getByTestId('btn-bar-retry');
       expect(retryBtn).toHaveTextContent('Thử lại');
       fireEvent.click(retryBtn);
       expect(onRetry).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('RetryToast Component Localization & Error Reporting', () => {
+    it('renders [Lỗi nén âm thanh] title and compression message when audio encoding fails', () => {
+      const onRetry = vi.fn();
+      const onClose = vi.fn();
+      render(
+        <RetryToast
+          error={{
+            error_message: 'Audio encoding error: Opus encoding failed: Invalid frame rate',
+            buffer_duration_sec: 2.5,
+          }}
+          onRetry={onRetry}
+          onClose={onClose}
+        />
+      );
+
+      const titleElements = screen.getAllByText('Lỗi nén âm thanh');
+      expect(titleElements.length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Quá trình nén âm thanh bị lỗi/)).toBeInTheDocument();
+      expect(screen.getByText(/2.5s/)).toBeInTheDocument();
     });
   });
 
@@ -579,6 +619,28 @@ describe('Frontend Components Unit Tests', () => {
       fireEvent.click(retryBtn);
 
       expect(ipcModule.safeInvoke).toHaveBeenCalledWith('retry_last_dictation');
+    });
+
+    it('propagates audio encoding error message to DictationPill and RetryToast with [Lỗi nén âm thanh] title', async () => {
+      vi.mocked(ipcModule.safeInvoke).mockResolvedValue(undefined);
+      render(<IndicatorApp />);
+
+      act(() => {
+        (window as unknown as { setIndicatorState: (p: unknown) => void }).setIndicatorState({
+          state: 'Error',
+          payload: {
+            error_message: 'Speech recognition error: Audio encoding error: Opus encoding failed: corrupted buffer',
+            buffer_duration_sec: 3.5,
+          },
+        });
+      });
+
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      // Both DictationPill and RetryToast render 'Lỗi nén âm thanh'
+      const titles = screen.getAllByText('Lỗi nén âm thanh');
+      expect(titles.length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/Quá trình nén âm thanh bị lỗi/)).toBeInTheDocument();
+      expect(screen.getByText(/3.5s/)).toBeInTheDocument();
     });
 
     it('invokes stop_dictation when stop button is clicked in SessionActive state', async () => {

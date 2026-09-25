@@ -26,6 +26,11 @@ export const RetryToast: React.FC<RetryToastProps> = ({
   } = error;
   const [copied, setCopied] = useState(false);
 
+  const isEncodingError = Boolean(
+    errorMessage &&
+      (errorMessage.includes('Audio encoding error') || errorMessage.includes('Opus'))
+  );
+
   const handleCopyLog = async () => {
     let copyContent = '';
     if (errorMessage && partialTranscript) {
@@ -35,7 +40,7 @@ export const RetryToast: React.FC<RetryToastProps> = ({
     } else if (partialTranscript) {
       copyContent = partialTranscript;
     } else {
-      copyContent = 'Lỗi phiên âm Audio Buffer';
+      copyContent = isEncodingError ? 'Lỗi nén âm thanh Audio Buffer' : 'Lỗi phiên âm Audio Buffer';
     }
 
     try {
@@ -56,7 +61,7 @@ export const RetryToast: React.FC<RetryToastProps> = ({
       <div className="toast-header">
         <div className="toast-tag">
           <ExclamationTriangleIcon width={12} height={12} />
-          <span>Lỗi phiên âm</span>
+          <span>{isEncodingError ? 'Lỗi nén âm thanh' : 'Lỗi phiên âm'}</span>
         </div>
         <button
           type="button"
@@ -69,12 +74,16 @@ export const RetryToast: React.FC<RetryToastProps> = ({
         </button>
       </div>
 
-      <div className="toast-title">Không thể gửi yêu cầu phiên âm</div>
+      <div className="toast-title">
+        {isEncodingError ? 'Lỗi nén âm thanh' : 'Không thể gửi yêu cầu phiên âm'}
+      </div>
       
       <p className="toast-body">
         {errorMessage ? (
           <>
-            Quá trình phiên âm bị gián đoạn: {errorMessage}
+            {isEncodingError
+              ? `Quá trình nén âm thanh bị lỗi: ${errorMessage}`
+              : `Quá trình phiên âm bị gián đoạn: ${errorMessage}`}
             <br />
           </>
         ) : null}

@@ -596,8 +596,8 @@ mod tests {
         assert!(res.is_err(), "Must fail fast with AudioEncodingError");
         let err_msg = res.unwrap_err();
         assert!(
-            err_msg.contains("Audio encoding error: Opus encoding failed"),
-            "Error message must contain Audio encoding error: Opus encoding failed, but got: {err_msg}"
+            err_msg.contains("Audio encoding error: Simulated Opus encoding failure"),
+            "Error message must contain Audio encoding error: Simulated Opus encoding failure, but got: {err_msg}"
         );
 
         // Verify that retry_last retains the buffer even after an encoding failure
@@ -605,7 +605,7 @@ mod tests {
         assert!(retry_res.is_err());
         let retry_err = retry_res.unwrap_err();
         assert!(
-            retry_err.contains("Audio encoding error: Opus encoding failed"),
+            retry_err.contains("Audio encoding error: Simulated Opus encoding failure"),
             "Retry error must also report Audio encoding error: {retry_err}"
         );
     }

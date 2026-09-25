@@ -725,12 +725,46 @@ open class VoiceInputMethodService : InputMethodService() {
         val errorMsg = rawMessage?.takeIf { it.isNotBlank() } ?: fallbackError
         return when {
             errorMsg.contains("Audio encoding error", ignoreCase = true) ||
-            errorMsg.contains("Opus encoding failed", ignoreCase = true) ->
-                "Lỗi nén âm thanh: Không thể nén Opus"
+            errorMsg.contains("Opus encoding failed", ignoreCase = true) ||
+            errorMsg.contains("Opus", ignoreCase = true) -> {
+                val rawReason = when {
+                    errorMsg.contains("Opus encoding failed:", ignoreCase = true) ->
+                        errorMsg.substringAfterLast("Opus encoding failed:", "").trim()
+                    errorMsg.contains("Audio encoding error:", ignoreCase = true) ->
+                        errorMsg.substringAfterLast("Audio encoding error:", "").trim()
+                    else -> ""
+                }
+                val cleanReason = rawReason
+                    .removePrefix("Opus encoding failed:")
+                    .trim()
+                val reason = if (cleanReason.equals("Opus encoding failed", ignoreCase = true)) "" else cleanReason
+
+                if (reason.isNotEmpty()) {
+                    "Lỗi nén âm thanh: Không thể nén Opus ($reason)"
+                } else {
+                    "Lỗi nén âm thanh: Không thể nén Opus"
+                }
+            }
             errorMsg.contains("API key is missing", ignoreCase = true) ->
                 "Chưa cấu hình API Key. Vui lòng mở Cài đặt."
-            errorMsg.startsWith("Lỗi:") -> errorMsg
-            else -> "Lỗi: $errorMsg"
+            errorMsg.contains("HTTP client error", ignoreCase = true) ||
+            errorMsg.contains("timeout", ignoreCase = true) ||
+            errorMsg.contains("connect error", ignoreCase = true) ->
+                "Lỗi mạng: Không thể kết nối tới máy chủ Groq. Vui lòng thử lại."
+            else -> {
+                var clean = errorMsg.trim()
+                while (clean.startsWith("Transcription failed:", ignoreCase = true) ||
+                       clean.startsWith("Speech recognition error:", ignoreCase = true)) {
+                    clean = clean.substringAfter(':').trim()
+                }
+                if (clean.startsWith("Lỗi:")) {
+                    clean
+                } else if (clean.startsWith("Lỗi phiên âm:")) {
+                    clean
+                } else {
+                    "Lỗi phiên âm: $clean"
+                }
+            }
         }
     }
 

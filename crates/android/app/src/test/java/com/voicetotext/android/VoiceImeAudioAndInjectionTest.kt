@@ -837,41 +837,60 @@ class VoiceImeAudioAndInjectionTest {
     fun testFormatUserFriendlyErrorMappings() {
         val service = VoiceInputMethodService()
 
-        // 1. Audio encoding error
+        // 1. Audio encoding error with detailed reason
         val encodingError = "Transcription failed: Speech recognition error: Audio encoding error: Opus encoding failed: corrupted buffer"
         assertEquals(
-            "Lỗi nén âm thanh: Không thể nén Opus",
+            "Lỗi nén âm thanh: Không thể nén Opus (corrupted buffer)",
             service.formatUserFriendlyError(encodingError, "Lỗi mặc định")
         )
 
-        // 2. Direct Opus error
+        // 2. Direct Opus error with reason
         val opusError = "Opus encoding failed: Frame size invalid"
         assertEquals(
-            "Lỗi nén âm thanh: Không thể nén Opus",
+            "Lỗi nén âm thanh: Không thể nén Opus (Frame size invalid)",
             service.formatUserFriendlyError(opusError, "Lỗi mặc định")
         )
 
-        // 3. API key is missing
+        // 3. Audio encoding error without detailed reason
+        val noReasonError = "Audio encoding error: Opus encoding failed"
+        assertEquals(
+            "Lỗi nén âm thanh: Không thể nén Opus",
+            service.formatUserFriendlyError(noReasonError, "Lỗi mặc định")
+        )
+
+        // 4. API key is missing
         val apiKeyError = "Groq API key is missing. Set GROQ_API_KEY environment variable or provide it in config."
         assertEquals(
             "Chưa cấu hình API Key. Vui lòng mở Cài đặt.",
             service.formatUserFriendlyError(apiKeyError, "Lỗi mặc định")
         )
 
-        // 4. Other network/API error
+        // 5. Network/timeout/connect error
         val networkError = "504 Gateway Timeout: Unable to contact Groq LPU"
         assertEquals(
-            "Lỗi: 504 Gateway Timeout: Unable to contact Groq LPU",
+            "Lỗi mạng: Không thể kết nối tới máy chủ Groq. Vui lòng thử lại.",
             service.formatUserFriendlyError(networkError, "Lỗi mặc định")
         )
-
-        // 5. Fallback on null/blank
+        val connectError = "HTTP client error: connect error: Connection refused"
         assertEquals(
-            "Lỗi: Chưa thu được âm thanh",
+            "Lỗi mạng: Không thể kết nối tới máy chủ Groq. Vui lòng thử lại.",
+            service.formatUserFriendlyError(connectError, "Lỗi mặc định")
+        )
+
+        // 6. Generic exception cleanup without English prefix
+        val generalError = "Transcription failed: Speech recognition error: Model overloaded"
+        assertEquals(
+            "Lỗi phiên âm: Model overloaded",
+            service.formatUserFriendlyError(generalError, "Lỗi mặc định")
+        )
+
+        // 7. Fallback on null/blank
+        assertEquals(
+            "Lỗi phiên âm: Chưa thu được âm thanh",
             service.formatUserFriendlyError(null, "Chưa thu được âm thanh")
         )
         assertEquals(
-            "Lỗi: Chưa thu được âm thanh",
+            "Lỗi phiên âm: Chưa thu được âm thanh",
             service.formatUserFriendlyError("   ", "Chưa thu được âm thanh")
         )
     }
@@ -896,7 +915,7 @@ class VoiceImeAudioAndInjectionTest {
 
         assertFalse("isProcessing must be false after completion", service.isProcessing)
         assertTrue("isErrorState must be true to allow zero-respeaking retry", service.isErrorState)
-        assertEquals("Lỗi nén âm thanh: Không thể nén Opus", service.currentStatus)
+        assertEquals("Lỗi nén âm thanh: Không thể nén Opus (invalid frame)", service.currentStatus)
     }
 
     @Test

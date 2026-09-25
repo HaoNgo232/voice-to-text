@@ -197,6 +197,7 @@ export const IndicatorApp: React.FC = () => {
           latencyMs={latencyMs}
           transcriptSnippet={transcriptSnippet}
           hotkey={hotkey}
+          errorMessage={errorPayload?.error_message}
           onStop={handleStop}
           onCancel={handleCancel}
           onDragStart={() => {

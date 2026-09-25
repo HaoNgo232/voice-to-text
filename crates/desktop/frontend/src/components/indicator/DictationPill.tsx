@@ -11,12 +11,13 @@ import { HotkeyBadges } from '../common/HotkeyBadges';
 import { Waveform } from './Waveform';
 import type { DictationStateName } from '../../types';
 
-interface DictationPillProps {
+export interface DictationPillProps {
   state: DictationStateName;
   secondsElapsed: number;
   latencyMs?: number;
   transcriptSnippet?: string;
   hotkey?: string;
+  errorMessage?: string;
   onStop?: () => void;
   onCancel?: () => void;
   onDragStart?: () => void;
@@ -29,6 +30,7 @@ export const DictationPill: React.FC<DictationPillProps> = ({
   latencyMs,
   transcriptSnippet,
   hotkey = 'Ctrl+Space',
+  errorMessage,
   onStop,
   onCancel,
   onDragStart,
@@ -73,7 +75,9 @@ export const DictationPill: React.FC<DictationPillProps> = ({
 
     case 'Error':
       stateClass = 'state-error';
-      title = 'Lỗi phiên âm';
+      title = (errorMessage?.includes('Audio encoding error') || errorMessage?.includes('Opus'))
+        ? 'Lỗi nén âm thanh'
+        : 'Lỗi phiên âm';
       icon = <ExclamationTriangleIcon width={14} height={14} />;
       subcontent = <HotkeyBadges hotkey={hotkey} />;
       break;

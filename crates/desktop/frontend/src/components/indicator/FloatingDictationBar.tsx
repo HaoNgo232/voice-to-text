@@ -15,6 +15,37 @@ export interface FloatingDictationBarProps {
 
 const HOLD_THRESHOLD_MS = 350;
 
+export function getFriendlyErrorMessage(rawMessage?: string): string {
+  if (!rawMessage || !rawMessage.trim()) {
+    return 'Lỗi phiên âm: Không thể xử lý âm thanh';
+  }
+  const msg = rawMessage.trim();
+  if (msg.includes('Audio encoding error') || msg.includes('Opus')) {
+    const match = msg.match(/(?:Opus encoding failed|Audio encoding error):\s*([^:]+)$/i);
+    const reason = match ? match[1].trim() : '';
+    return reason
+      ? `Lỗi nén âm thanh: Không thể nén Opus (${reason})`
+      : 'Lỗi nén âm thanh: Không thể nén Opus';
+  }
+  if (msg.includes('API key is missing') || msg.includes('API key')) {
+    return 'Chưa cấu hình API Key. Vui lòng mở Cài đặt.';
+  }
+  if (/HTTP client error|timeout|connect error/i.test(msg)) {
+    return 'Lỗi mạng: Không thể kết nối tới máy chủ Groq. Vui lòng thử lại.';
+  }
+  let cleanMsg = msg;
+  while (
+    cleanMsg.startsWith('Transcription failed:') ||
+    cleanMsg.startsWith('Speech recognition error:')
+  ) {
+    cleanMsg = cleanMsg.substring(cleanMsg.indexOf(':') + 1).trim();
+  }
+  if (cleanMsg.startsWith('Lỗi:') || cleanMsg.startsWith('Lỗi phiên âm:')) {
+    return cleanMsg;
+  }
+  return `Lỗi phiên âm: ${cleanMsg}`;
+}
+
 export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
   state,
   secondsElapsed = 0,
@@ -185,7 +216,11 @@ export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
         )}
 
         {state === 'retry' && (
-          <div className="f-bar-text" data-testid="f-bar-status" title={errorMessage}>
+          <div
+            className="f-bar-text"
+            data-testid="f-bar-status"
+            title={getFriendlyErrorMessage(errorMessage)}
+          >
             {errorMessage?.includes('Audio encoding error') || errorMessage?.includes('Opus')
               ? 'Lỗi nén âm thanh'
               : 'Lỗi mạng (Audio đã lưu)'}
