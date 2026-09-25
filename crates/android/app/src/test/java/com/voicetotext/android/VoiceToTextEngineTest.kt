@@ -67,6 +67,12 @@ class VoiceToTextEngineTest {
 
         override fun isListening(): Boolean = listening
 
+        override fun cancelListening(): Boolean {
+            listening = false
+            writtenBytes.clear()
+            return true
+        }
+
         override fun destroyEngine() {
             initialized = false
             listening = false
@@ -155,5 +161,19 @@ class VoiceToTextEngineTest {
 
         val transcribeResult = engine.stopAndTranscribe()
         assertTrue(transcribeResult.isFailure)
+    }
+
+    @Test
+    fun testCancelListeningResetsStateToIdle() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        val startResult = engine.startListening()
+        assertTrue(startResult.isSuccess)
+        assertTrue(engine.isListening())
+        assertEquals(EngineState.Listening, engine.state.value)
+
+        val cancelResult = engine.cancelListening()
+        assertTrue(cancelResult.isSuccess)
+        assertFalse(engine.isListening())
+        assertEquals(EngineState.Idle, engine.state.value)
     }
 }

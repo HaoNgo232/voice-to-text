@@ -31,6 +31,7 @@ interface NativeBridgeDelegate {
     fun retryLast(): String?
     fun purgeCache(): Long
     fun isListening(): Boolean
+    fun cancelListening(): Boolean
     fun destroyEngine()
 }
 
@@ -45,6 +46,7 @@ class DefaultNativeBridgeDelegate : NativeBridgeDelegate {
     override fun retryLast() = VoiceToTextBridge.retryLast()
     override fun purgeCache() = VoiceToTextBridge.purgeCache()
     override fun isListening() = VoiceToTextBridge.isListening()
+    override fun cancelListening() = VoiceToTextBridge.cancelListening()
     override fun destroyEngine() = VoiceToTextBridge.destroyEngine()
 }
 
@@ -146,6 +148,14 @@ class VoiceToTextEngine(
      * Checks if engine is actively recording.
      */
     fun isListening(): Boolean = bridge.isListening()
+
+    /**
+     * Cancels active audio recording session and resets state to Idle.
+     */
+    fun cancelListening(): Result<Unit> = runCatching {
+        bridge.cancelListening()
+        _state.value = EngineState.Idle
+    }
 
     /**
      * Shuts down and releases the native engine resources.

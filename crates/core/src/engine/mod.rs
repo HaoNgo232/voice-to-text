@@ -119,6 +119,14 @@ impl DictationEngine {
         Ok(audio)
     }
 
+    /// Cancels active audio recording session without saving to disk or transcribing.
+    pub fn cancel_session(&mut self) -> Result<(), DictationError> {
+        if self.audio_source.is_recording() {
+            let _ = self.audio_source.stop()?;
+        }
+        Ok(())
+    }
+
     /// Primary trigger press action (Initiates recording or acts as toggle).
     pub fn trigger_press(&mut self) -> Result<(), DictationError> {
         self.start_session()

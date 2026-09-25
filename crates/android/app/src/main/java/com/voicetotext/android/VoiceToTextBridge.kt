@@ -90,6 +90,13 @@ object VoiceToTextBridge {
     external fun isListening(): Boolean
 
     /**
+     * Cancels active audio recording session immediately and discards any buffered audio.
+     * @return true if cancelled or was already idle.
+     */
+    @JvmStatic
+    external fun cancelListening(): Boolean
+
+    /**
      * Cleans up the active engine and frees resources.
      */
     @JvmStatic

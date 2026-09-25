@@ -1,8 +1,12 @@
 package com.voicetotext.android
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,11 +79,17 @@ class VoiceImeAudioAndInjectionTest {
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(testDispatcher)
         mockBridge = VoiceToTextEngineTest.FakeNativeBridgeDelegate()
         engine = VoiceToTextEngine(bridge = mockBridge, ioDispatcher = testDispatcher)
         fakeRecorder = FakeAudioCaptureRecorder()
         tempDir = File(System.getProperty("java.io.tmpdir"), "test_ime_audio")
         tempDir.mkdirs()
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
     }
 
     @Test
@@ -491,4 +501,120 @@ class VoiceImeAudioAndInjectionTest {
         service.applyBottomPadding(0)
         service.applyBottomPadding(122)
     }
+
+    /**
+     * Strict bridge delegate replicating the Rust DictationEngine behavior:
+     * throws/fails when startListening() is called while a session is already recording.
+     */
+    class StrictNativeBridgeDelegate : NativeBridgeDelegate {
+        var initialized = false
+        var listening = false
+        var writtenBytes = mutableListOf<ByteArray>()
+        var mockTranscript = "Xin chào Việt Nam!"
+
+        override fun initEngine(apiKey: String, cacheDir: String): Boolean {
+            initialized = true
+            return true
+        }
+
+        override fun startListening(): Boolean {
+            if (!initialized) return false
+            if (listening) {
+                // Replicates Rust DictationEngine start_session() -> Err(DictationError::AlreadyRecording)
+                throw IllegalStateException("Dictation session is already recording")
+            }
+            listening = true
+            return true
+        }
+
+        override fun writeAudioChunk(pcmBytes: ByteArray): Boolean {
+            if (!listening) return false
+            writtenBytes.add(pcmBytes)
+            return true
+        }
+
+        override fun stopAndTranscribe(): String? {
+            if (!listening) return null
+            listening = false
+            return mockTranscript
+        }
+
+        override fun retryLast(): String? = mockTranscript
+        override fun purgeCache(): Long = 1024L
+        override fun isListening(): Boolean = listening
+        override fun cancelListening(): Boolean {
+            listening = false
+            writtenBytes.clear()
+            return true
+        }
+        override fun destroyEngine() {
+            initialized = false
+            listening = false
+            writtenBytes.clear()
+        }
+    }
+
+    @Test
+    fun testSwitchKeyboardOrFinishInputViewWhileRecordingPreventsAlreadyRecordingError() = runTest(testDispatcher) {
+        val strictBridge = StrictNativeBridgeDelegate()
+        val testEngine = VoiceToTextEngine(bridge = strictBridge, ioDispatcher = testDispatcher)
+        val recorder = FakeAudioCaptureRecorder()
+        testEngine.initialize("test_key", tempDir)
+
+        val fakePrefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = mutableMapOf<String, Any>()
+            override fun getString(key: String?, defValue: String?): String? = defValue ?: "test_key"
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = defValue
+            override fun getLong(key: String?, defValue: Long): Long = defValue
+            override fun getFloat(key: String?, defValue: Float): Float = defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+            override fun contains(key: String?): Boolean = false
+            override fun edit(): android.content.SharedPreferences.Editor = throw UnsupportedOperationException()
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences = fakePrefs
+        }
+        service.engine = testEngine
+        service.audioRecorder = recorder
+
+        // 1. Initial dictation session is started and active
+        val start1 = testEngine.startListening()
+        assertTrue("Initial session start must succeed", start1.isSuccess)
+        val capture1 = recorder.startCapture(object : AudioCaptureListener {
+            override fun onPcmChunk(chunk: ByteArray) {
+                testEngine.feedPcmChunk(chunk)
+            }
+            override fun onAmplitude(amplitude: Float) {}
+            override fun onError(errorMessage: String) {}
+        })
+        assertTrue("Audio recorder capture must start", capture1)
+        assertTrue(recorder.isCapturing())
+        assertTrue(testEngine.isListening())
+
+        // 2. User taps 'Bàn phím chính' or keyboard window closes while actively recording
+        service.switchToPreviousKeyboard(fallbackToPicker = true)
+        service.onFinishInputView(true)
+
+        // 3. User re-opens keyboard
+        service.onStartInputView(null, false)
+
+        // 4. User presses 'Bắt đầu nói' to start a new dictation session
+        val start2 = testEngine.startListening()
+        assertTrue(
+            "Second startListening() must succeed without 'Dictation session is already recording' error, but was: ${start2.exceptionOrNull()?.message}",
+            start2.isSuccess
+        )
+
+        // 5. Verify audioRecorder is not leaked in capturing state from previous session
+        assertFalse(
+            "Audio recorder must NOT remain capturing after switching keyboard or closing input view",
+            recorder.isCapturing()
+        )
+    }
 }
+

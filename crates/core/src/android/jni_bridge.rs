@@ -252,6 +252,19 @@ impl AndroidBridgeCore {
         lock.as_ref().map(|e| e.is_recording()).unwrap_or(false)
     }
 
+    /// Cancels audio recording session and clears pending audio buffers.
+    pub fn cancel_listening(&self) -> Result<(), String> {
+        crate::android::log_info("VoiceToTextBridge", "cancel_listening invoked");
+        let mut lock = self.engine.lock().unwrap();
+        if let Some(engine) = lock.as_mut() {
+            if engine.is_recording() {
+                let _ = engine.cancel_session();
+            }
+        }
+        self.audio_source.clear();
+        Ok(())
+    }
+
     /// Destroys and cleans up the active engine instance.
     pub fn destroy_engine(&self) {
         let mut lock = self.engine.lock().unwrap();
@@ -413,6 +426,20 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_isListenin
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_cancelListening(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    match global_bridge().cancel_listening() {
+        Ok(_) => JNI_TRUE,
+        Err(e) => {
+            error!("cancelListening failed: {e}");
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_destroyEngine(
     _env: JNIEnv,
     _class: JClass,
@@ -523,6 +550,29 @@ mod tests {
         assert!(bridge.stop_and_transcribe().is_err());
         assert!(bridge.retry_last().is_err());
         assert!(bridge.purge_cache().is_err());
+        assert!(!bridge.is_listening());
+        assert!(bridge.cancel_listening().is_ok());
+    }
+
+    #[test]
+    fn test_bridge_core_cancel_listening() {
+        let temp_dir = tempdir().expect("tempdir");
+        let bridge = AndroidBridgeCore::new();
+        bridge
+            .init_engine("test_key", temp_dir.path(), None)
+            .expect("init engine");
+
+        assert!(!bridge.is_listening());
+        bridge.start_listening().expect("start listening");
+        assert!(bridge.is_listening());
+
+        bridge.cancel_listening().expect("cancel listening");
+        assert!(!bridge.is_listening());
+
+        // Can start listening again without AlreadyRecording error
+        bridge.start_listening().expect("start listening again");
+        assert!(bridge.is_listening());
+        bridge.cancel_listening().expect("cancel listening");
         assert!(!bridge.is_listening());
     }
 }

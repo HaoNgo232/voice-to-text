@@ -282,6 +282,7 @@ open class VoiceInputMethodService : InputMethodService() {
             )
             setPadding(dp12, dp8, dp12, dp8)
             setOnClickListener {
+                cancelDictationSession()
                 switchToPreviousKeyboard(fallbackToPicker = true)
             }
         }
@@ -392,6 +393,12 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+
+        // Defensive cleanup: abort any dangling capture from previous sessions
+        if (audioRecorder.isCapturing() || engine.isListening()) {
+            cancelDictationSession()
+        }
+
         applyNavigationBarTheme(window?.window)
         applyBottomPadding()
         rootView?.let { ViewCompat.requestApplyInsets(it) }
@@ -415,6 +422,43 @@ open class VoiceInputMethodService : InputMethodService() {
             scope.launch {
                 engine.initialize(apiKey = currentKey, cacheDir = cacheDir)
             }
+        }
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        cancelDictationSession()
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        cancelDictationSession()
+    }
+
+    /**
+     * Immediately aborts any in-flight dictation or audio capture session,
+     * resetting recorder, engine, waveform, and timer to idle.
+     */
+    open fun cancelDictationSession() {
+        if (audioRecorder.isCapturing() || engine.isListening()) {
+            try {
+                audioRecorder.cancelCapture()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel audio capture", e)
+            }
+            try {
+                engine.cancelListening()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel engine listening", e)
+            }
+        }
+        stopTimer()
+        waveformView?.setDictating(false)
+        activationStateMachine.reset()
+        updateMicButtonStyle(isSessionActive = false)
+        isProcessing = false
+        if (!isErrorState) {
+            statusTextView?.text = "Sẵn sàng"
         }
     }
 
@@ -492,6 +536,11 @@ open class VoiceInputMethodService : InputMethodService() {
         inlineRetryButton?.visibility = View.GONE
         isErrorState = false
 
+        // Defensive cleanup: abort any dangling capture from previous sessions
+        if (audioRecorder.isCapturing() || engine.isListening()) {
+            cancelDictationSession()
+        }
+
         scope.launch {
             val started = engine.startListening()
             if (started.isSuccess) {
@@ -518,7 +567,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 })
 
                 if (!captureStarted) {
-                    engine.destroy() // reset state
+                    engine.cancelListening()
                     statusTextView?.text = "Lỗi: Không thể khởi động thiết bị thu âm"
                     isErrorState = true
                     updateMicButtonStyle(isSessionActive = false)
@@ -721,6 +770,9 @@ open class VoiceInputMethodService : InputMethodService() {
      */
     @Suppress("DEPRECATION")
     open fun switchToPreviousKeyboard(fallbackToPicker: Boolean = true): Boolean {
+        if (audioRecorder.isCapturing() || engine.isListening()) {
+            cancelDictationSession()
+        }
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         val switched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
@@ -754,9 +806,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        audioRecorder.cancelCapture()
-        stopTimer()
-        waveformView?.setDictating(false)
+        cancelDictationSession()
         engine.destroy()
         scope.cancel()
         Log.i(TAG, "VoiceInputMethodService destroyed")
