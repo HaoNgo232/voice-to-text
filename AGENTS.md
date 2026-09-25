@@ -67,7 +67,7 @@ Running `./gradlew assembleDebug` or `./gradlew installDebug` automatically trig
    ```
 5. **Inspect Live Logs**:
    ```bash
-   adb logcat -s VoiceInputMethodService:D VoiceToTextEngine:D LiveAudioRecorder:D
+   adb logcat -s VoiceInputMethodService:D VoiceToTextEngine:D LiveAudioRecorder:D GroqSTT:V VoiceToTextBridge:V
    ```
 
 ## Build / launch quirks
@@ -92,8 +92,8 @@ Running `./gradlew assembleDebug` or `./gradlew installDebug` automatically trig
 
 - `crates/core`:
   - `engine::DictationEngine`: Core dictation loop (capture → buffer → STT → inject).
-  - `audio/`: Audio capture pipeline and WAV serialization (16kHz mono).
-  - `recognizer/`: Groq Whisper cloud STT (`whisper-large-v3-turbo`) and `FakeSpeechRecognizer` for tests/offline.
+  - `audio/`: Audio capture pipeline, PCM 16kHz mono, and pure-Rust Ogg Opus audio compression (`opus.rs`).
+  - `recognizer/`: Groq Whisper cloud STT (`whisper-large-v3-turbo`) with fail-fast Ogg Opus transport, and `FakeSpeechRecognizer` for tests/offline.
   - `injector/`: Text injection via clipboard paste on desktop (ADR-0002) and accessibility/IME interfaces.
   - `storage/`: Transcription history SQLite/JSON storage and 24h rolling audio buffer.
   - JNI bridge (`jni_bridge.rs`) exporting native C symbols for Android IME bindings.
@@ -124,11 +124,11 @@ Running `./gradlew assembleDebug` or `./gradlew installDebug` automatically trig
 - **UI styling & localization**:
   - All user-facing copy and error messages are in **Vietnamese**.
   - Styling follows `minimalist-ui`: `#111111` off-black, `#F7F6F3` warm bone surface, muted accents, flat borders, no gradients or heavy drop shadows.
-- **Domain vocabulary**: Stick to canonical terms from `CONTEXT.md` ("Dictation Session", "Audio Buffer", "Text Injection"). Consult ADRs before altering architectural seams.
+- **Domain vocabulary**: Stick to canonical terms from `CONTEXT.md` ("Dictation Session", "Whole-Turn Dictation", "Audio Buffer", "Audio Payload", "Fail-Fast Transport", "Text Injection"). Consult ADRs before altering architectural seams.
 - **Pre-commit verification**: Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `bun run test`, and `(cd crates/android && ./gradlew test)`. Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`).
 
 ## Context pointers
 
-- `Issue tracking`: Local ticket specs at `.scratch/<feature>/issues/<NN>-<slug>.md`. Process: [`docs/agents/issue-tracker.md`](file:///home/hao/orca/projects/voice-to-text/docs/agents/issue-tracker.md).
-- `Triage states`: Canonical labels (`needs-triage`, `ready-for-agent`, `ready-for-human`, `wontfix`). Rules: [`docs/agents/triage-labels.md`](file:///home/hao/orca/projects/voice-to-text/docs/agents/triage-labels.md).
-- `Domain context`: Ubiquitous language and constraints in `CONTEXT.md`; architectural decisions in `docs/adr/`. Guidelines: [`docs/agents/domain.md`](file:///home/hao/orca/projects/voice-to-text/docs/agents/domain.md).
+- `Issue tracking`: Local ticket specs at `.scratch/<feature>/issues/<NN>-<slug>.md`. Process: [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md).
+- `Triage states`: Canonical labels (`needs-triage`, `ready-for-agent`, `ready-for-human`, `wontfix`). Rules: [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md).
+- `Domain context`: Ubiquitous language and constraints in `CONTEXT.md`; architectural decisions in `docs/adr/`. Guidelines: [`docs/agents/domain.md`](docs/agents/domain.md).
