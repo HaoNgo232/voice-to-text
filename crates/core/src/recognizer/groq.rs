@@ -4,7 +4,6 @@ use async_trait::async_trait;
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, ClientBuilder};
 use serde::Deserialize;
-use tracing::warn;
 
 use super::traits::SpeechRecognizer;
 use crate::audio::AudioBuffer;
@@ -200,52 +199,41 @@ impl GroqWhisperAdapter {
         Self::new(GroqConfig::new(api_key))
     }
 
-    /// Prepares the audio payload for upload, preferring Ogg Opus (~3KB/s, 8x-10x latency reduction),
-    /// falling back to FLAC if Opus encoding fails, and finally falling back to WAV
-    /// if FLAC encoding also fails.
+    /// Prepares the audio payload for upload, exclusively targeting Ogg Opus (~3KB/s, 8x-10x latency reduction)
+    /// and failing fast on compression errors without falling back to heavy uncompressed formats.
     pub fn prepare_audio_payload(audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
-        Self::encode_audio_payload(audio, |b| b.to_opus_bytes(), |b| b.to_flac_bytes())
+        Self::encode_audio_payload(audio, |b| b.to_opus_bytes())
     }
 
     /// Prepares the audio payload using instance configuration, allowing simulated failures during testing.
     pub fn prepare_payload(&self, audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
         if self.config.simulate_opus_failure {
-            Self::encode_audio_payload(
-                audio,
-                |_| {
-                    Err(crate::error::AudioError::OpusEncodeError(
-                        "Simulated Opus encoding failure for testing fallback".to_string(),
-                    ))
-                },
-                |b| b.to_flac_bytes(),
-            )
+            Err(RecognizerError::SerializationError(
+                "Simulated Opus encoding failure for testing fail-fast".to_string(),
+            ))
         } else {
             Self::prepare_audio_payload(audio)
         }
     }
 
-    /// Internal helper allowing custom Opus and FLAC encoders for testing fallback paths.
+    /// Internal helper allowing custom Opus encoder for testing fail-fast paths.
     #[cfg(test)]
-    pub(crate) fn prepare_audio_payload_with_encoders<O, F>(
+    pub(crate) fn prepare_audio_payload_with_encoder<O>(
         audio: &AudioBuffer,
         opus_encoder: O,
-        flac_encoder: F,
     ) -> Result<AudioPayload, RecognizerError>
     where
         O: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
-        F: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
     {
-        Self::encode_audio_payload(audio, opus_encoder, flac_encoder)
+        Self::encode_audio_payload(audio, opus_encoder)
     }
 
-    fn encode_audio_payload<O, F>(
+    fn encode_audio_payload<O>(
         audio: &AudioBuffer,
         opus_encoder: O,
-        flac_encoder: F,
     ) -> Result<AudioPayload, RecognizerError>
     where
         O: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
-        F: FnOnce(&AudioBuffer) -> Result<Vec<u8>, crate::error::AudioError>,
     {
         if audio.is_empty() {
             return Err(RecognizerError::SerializationError(
@@ -261,27 +249,9 @@ impl GroqWhisperAdapter {
                 filename: "audio.ogg",
                 mime_type: "audio/ogg",
             }),
-            Err(e) => {
-                warn!("Opus encoding failed ({e}), falling back to FLAC");
-                match flac_encoder(&normalized) {
-                    Ok(flac) => Ok(AudioPayload {
-                        bytes: flac,
-                        filename: "audio.flac",
-                        mime_type: "audio/flac",
-                    }),
-                    Err(e) => {
-                        warn!("FLAC encoding failed ({e}), falling back to WAV");
-                        let wav = normalized
-                            .to_wav_bytes()
-                            .map_err(|e| RecognizerError::SerializationError(e.to_string()))?;
-                        Ok(AudioPayload {
-                            bytes: wav,
-                            filename: "audio.wav",
-                            mime_type: "audio/wav",
-                        })
-                    }
-                }
-            }
+            Err(e) => Err(RecognizerError::SerializationError(format!(
+                "Opus encoding failed: {e}"
+            ))),
         }
     }
 
@@ -568,69 +538,30 @@ mod tests {
     }
 
     #[test]
-    fn test_prepare_audio_payload_falls_back_to_flac_when_opus_fails() {
+    fn test_prepare_audio_payload_fails_fast_when_opus_fails() {
         let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
         let buf = AudioBuffer::new(16000, 1, samples);
 
-        // Simulate Opus failure using prepare_audio_payload_with_encoders
-        let payload = GroqWhisperAdapter::prepare_audio_payload_with_encoders(
-            &buf,
-            |_| {
-                Err(crate::error::AudioError::OpusEncodeError(
-                    "Simulated Opus fail".into(),
-                ))
-            },
-            |b| b.to_flac_bytes(),
-        )
-        .expect("Fallback to FLAC must succeed");
+        let err = GroqWhisperAdapter::prepare_audio_payload_with_encoder(&buf, |_| {
+            Err(crate::error::AudioError::OpusEncodeError(
+                "Simulated Opus fail".into(),
+            ))
+        })
+        .unwrap_err();
 
-        assert_eq!(payload.filename, "audio.flac");
-        assert_eq!(payload.mime_type, "audio/flac");
-        assert!(payload.bytes.len() > 4);
-        assert_eq!(
-            &payload.bytes[..4],
-            b"fLaC",
-            "Fallback payload must be valid FLAC"
-        );
-
-        let cursor = std::io::Cursor::new(&payload.bytes);
-        let mut reader = claxon::FlacReader::new(cursor).expect("Decoded FLAC");
-        let decoded: Vec<i16> = reader.samples().map(|s| s.unwrap() as i16).collect();
-        assert_eq!(decoded, buf.samples);
-    }
-
-    #[test]
-    fn test_prepare_audio_payload_falls_back_to_wav_when_opus_and_flac_fail() {
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let buf = AudioBuffer::new(16000, 1, samples);
-
-        // Simulate both Opus and FLAC failures
-        let payload = GroqWhisperAdapter::prepare_audio_payload_with_encoders(
-            &buf,
-            |_| {
-                Err(crate::error::AudioError::OpusEncodeError(
-                    "Simulated Opus fail".into(),
-                ))
-            },
-            |_| {
-                Err(crate::error::AudioError::FlacEncodeError(
-                    "Simulated FLAC fail".into(),
-                ))
-            },
-        )
-        .expect("Fallback to WAV must succeed");
-
-        assert_eq!(payload.filename, "audio.wav");
-        assert_eq!(payload.mime_type, "audio/wav");
-        assert!(payload.bytes.len() > 4);
-        assert_eq!(
-            &payload.bytes[..4],
-            b"RIFF",
-            "Fallback payload must be valid WAV"
-        );
-
-        let decoded = AudioBuffer::from_wav_bytes(&payload.bytes).expect("Decoded WAV");
-        assert_eq!(decoded.samples, buf.samples);
+        match err {
+            RecognizerError::SerializationError(msg) => {
+                assert!(
+                    msg.contains("Opus encoding failed"),
+                    "Error message must specify Opus encoding failed: {msg}"
+                );
+                assert!(
+                    msg.contains("Simulated Opus fail"),
+                    "Error message must propagate cause: {msg}"
+                );
+            }
+            other => panic!("Expected RecognizerError::SerializationError, got: {other:?}"),
+        }
     }
 
     #[test]

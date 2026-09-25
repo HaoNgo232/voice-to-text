@@ -9,8 +9,11 @@ use tokio::net::TcpListener;
 use claxon::FlacReader;
 use voice_to_text_core::audio::{AudioBuffer, DynamicAudioSource, WavFileAudioSource};
 use voice_to_text_core::engine::DictationEngine;
+use voice_to_text_core::error::RecognizerError;
 use voice_to_text_core::injector::InMemoryRecordingInjector;
-use voice_to_text_core::recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter};
+use voice_to_text_core::recognizer::{
+    FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer,
+};
 
 /// Resolves path to the standard speech fixture.
 fn fixture_path() -> PathBuf {
@@ -593,19 +596,11 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_ogg_opus_upload() {
 }
 
 #[tokio::test]
-async fn test_whole_turn_hermetic_groq_http_mock_server_fallback_to_flac_on_opus_failure() {
-    let temp_cache = tempdir().expect("create hermetic tempdir");
+async fn test_whole_turn_hermetic_groq_http_mock_server_fails_fast_on_opus_failure() {
     let speech_buf = load_speech_fixture();
 
-    let expected_transcript =
-        "Văn bản tiếng Việt nhận diện thành công sau khi kích hoạt cơ chế fallback FLAC tự động.";
-    let response_body = serde_json::json!({
-        "text": expected_transcript
-    })
-    .to_string();
-
     // 1. Spawn hermetic HTTP/1.1 mock server
-    let (mock_endpoint, server_handle) = spawn_mock_groq_server(200, "OK", &response_body).await;
+    let (mock_endpoint, mut server_handle) = spawn_mock_groq_server(200, "OK", "{}").await;
 
     // 2. Configure GroqWhisperAdapter pointing to mock endpoint with simulated Opus failure
     let groq_config = GroqConfig::new("test_gsk_secure_token_12345")
@@ -613,79 +608,32 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_fallback_to_flac_on_opus
         .with_model("whisper-large-v3-turbo")
         .with_language("vi")
         .with_temperature(0.0)
-        .with_prompt("Kiểm thử fallback FLAC khi lỗi Opus")
+        .with_prompt("Kiểm thử fail-fast khi lỗi Opus")
         .with_simulate_opus_failure(true);
 
-    let groq_adapter = Arc::new(GroqWhisperAdapter::new(groq_config));
-    let injector = Arc::new(InMemoryRecordingInjector::new());
+    let groq_adapter = GroqWhisperAdapter::new(groq_config);
 
-    let dynamic_source = DynamicAudioSource::new(16000, 1);
-    let mut engine = DictationEngine::with_cache_dir(
-        Box::new(dynamic_source.clone()),
-        groq_adapter,
-        temp_cache.path(),
-    )
-    .expect("create dictation engine")
-    .with_injector(injector.clone());
+    // 3. Attempt transcription: should fail fast immediately during payload preparation
+    let result = groq_adapter.transcribe(&speech_buf).await;
 
-    // 3. Start whole-turn session and stream fixture speech
-    engine.start_session().expect("start session");
-    dynamic_source.push_samples(&speech_buf.samples);
+    // 4. Assert that it returned RecognizerError::SerializationError
+    match result {
+        Err(RecognizerError::SerializationError(msg)) => {
+            assert!(
+                msg.contains("Simulated Opus encoding failure for testing fail-fast"),
+                "Expected fail-fast error message, got: {msg}"
+            );
+        }
+        other => panic!("Expected RecognizerError::SerializationError, got: {other:?}"),
+    }
 
-    // 4. Trigger release: Opus failure is simulated, engine falls back to FLAC
-    let transcript = engine
-        .trigger_release()
-        .await
-        .expect("trigger release with mock server on FLAC fallback");
-
-    assert_eq!(transcript, expected_transcript);
-    assert_eq!(injector.count(), 1);
-    assert_eq!(
-        injector.last_injected().as_deref(),
-        Some(expected_transcript)
-    );
-
-    // 5. Inspect the HTTP request received by mock server
-    let (headers, raw_request) = server_handle.await.expect("join server task");
-
+    // 5. Assert mock HTTP server received 0 requests (timed out waiting for incoming connection)
+    let server_result = tokio::time::timeout(Duration::from_millis(100), &mut server_handle).await;
     assert!(
-        headers.contains("POST /v1/audio/transcriptions HTTP/1.1"),
-        "Must send POST to transcription path"
+        server_result.is_err(),
+        "Mock HTTP server should have received 0 requests (timed out waiting for incoming connection)"
     );
-
-    let raw_str = String::from_utf8_lossy(&raw_request);
-    assert!(
-        raw_str.contains("filename=\"audio.flac\""),
-        "Form part filename must be audio.flac when falling back to FLAC"
-    );
-
-    // 6. Extract the uploaded audio payload and verify it's valid FLAC
-    let uploaded_bytes = extract_multipart_file_bytes(&raw_request)
-        .expect("Must extract uploaded audio payload from multipart form");
-    assert!(
-        uploaded_bytes.len() > 4,
-        "Uploaded FLAC payload must not be empty"
-    );
-    assert_eq!(
-        &uploaded_bytes[..4],
-        b"fLaC",
-        "Uploaded payload must be valid FLAC starting with fLaC magic header"
-    );
-
-    // Verify FLAC decodes bit-for-bit with original speech fixture samples
-    let cursor = Cursor::new(&uploaded_bytes);
-    let mut reader = claxon::FlacReader::new(cursor).expect("Parse uploaded FLAC bytes");
-    assert_eq!(reader.streaminfo().sample_rate, 16000);
-    assert_eq!(reader.streaminfo().channels, 1);
-
-    let decoded_samples: Vec<i16> = reader
-        .samples()
-        .map(|s| s.expect("valid sample") as i16)
-        .collect();
-    assert_eq!(
-        decoded_samples, speech_buf.samples,
-        "Decoded FLAC samples must match original speech samples bit-for-bit"
-    );
+    server_handle.abort();
 }
 
 #[tokio::test]

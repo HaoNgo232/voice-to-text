@@ -7,8 +7,8 @@ Eliminate silent fallback from Ogg Opus to uncompressed or heavy audio formats (
 
 **Status:** ready-for-agent
 
-- [ ] Audio payload preparation in the speech recognition client exclusively targets the lightweight Ogg Opus format.
-- [ ] If audio encoding fails (e.g. invalid sample rate or unencodable buffer), the client fails fast by returning an explicit `RecognizerError::SerializationError` detailing the encoding failure.
-- [ ] Silent fallback to FLAC or WAV is completely removed from the production recognizer pipeline.
-- [ ] Hermetic unit and integration tests assert immediate failure propagation when Opus encoding encounters corrupt or simulated error conditions.
-- [ ] Existing E2E verification suites pass without reliance on fallback payload serialization.
+- [x] Audio payload preparation in the speech recognition client exclusively targets the lightweight Ogg Opus format.
+- [x] If audio encoding fails (e.g. invalid sample rate or unencodable buffer), the client fails fast by returning an explicit `RecognizerError::SerializationError` detailing the encoding failure.
+- [x] Silent fallback to FLAC or WAV is completely removed from the production recognizer pipeline.
+- [x] Hermetic unit and integration tests assert immediate failure propagation when Opus encoding encounters corrupt or simulated error conditions.
+- [x] Existing E2E verification suites pass without reliance on fallback payload serialization.
