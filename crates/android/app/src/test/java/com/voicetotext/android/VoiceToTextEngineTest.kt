@@ -22,7 +22,9 @@ class VoiceToTextEngineTest {
     private lateinit var engine: VoiceToTextEngine
     private lateinit var tempDir: File
 
-    class FakeNativeBridgeDelegate : NativeBridgeDelegate {
+    class FakeNativeBridgeDelegate(
+        var strictMode: Boolean = false
+    ) : NativeBridgeDelegate {
         var initialized = false
         var listening = false
         var writtenBytes = mutableListOf<ByteArray>()
@@ -38,6 +40,10 @@ class VoiceToTextEngineTest {
 
         override fun startListening(): Boolean {
             if (!initialized) return false
+            if (strictMode && listening) {
+                // Replicates Rust DictationEngine start_session() -> Err(DictationError::AlreadyRecording)
+                throw IllegalStateException("Dictation session is already recording")
+            }
             listening = true
             return true
         }
@@ -175,5 +181,20 @@ class VoiceToTextEngineTest {
         assertTrue(cancelResult.isSuccess)
         assertFalse(engine.isListening())
         assertEquals(EngineState.Idle, engine.state.value)
+    }
+
+    @Test
+    fun testStrictModeThrowsWhenAlreadyListening() = runTest(testDispatcher) {
+        val strictBridge = FakeNativeBridgeDelegate(strictMode = true)
+        val strictEngine = VoiceToTextEngine(bridge = strictBridge, ioDispatcher = testDispatcher)
+        strictEngine.initialize("test_key", tempDir)
+
+        val firstStart = strictEngine.startListening()
+        assertTrue(firstStart.isSuccess)
+
+        val secondStart = strictEngine.startListening()
+        assertTrue(secondStart.isFailure)
+        assertTrue(secondStart.exceptionOrNull() is IllegalStateException)
+        assertEquals("Dictation session is already recording", secondStart.exceptionOrNull()?.message)
     }
 }

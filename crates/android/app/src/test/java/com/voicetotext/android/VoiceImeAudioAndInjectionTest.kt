@@ -1,5 +1,6 @@
 package com.voicetotext.android
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -502,61 +504,9 @@ class VoiceImeAudioAndInjectionTest {
         service.applyBottomPadding(122)
     }
 
-    /**
-     * Strict bridge delegate replicating the Rust DictationEngine behavior:
-     * throws/fails when startListening() is called while a session is already recording.
-     */
-    class StrictNativeBridgeDelegate : NativeBridgeDelegate {
-        var initialized = false
-        var listening = false
-        var writtenBytes = mutableListOf<ByteArray>()
-        var mockTranscript = "Xin chào Việt Nam!"
-
-        override fun initEngine(apiKey: String, cacheDir: String): Boolean {
-            initialized = true
-            return true
-        }
-
-        override fun startListening(): Boolean {
-            if (!initialized) return false
-            if (listening) {
-                // Replicates Rust DictationEngine start_session() -> Err(DictationError::AlreadyRecording)
-                throw IllegalStateException("Dictation session is already recording")
-            }
-            listening = true
-            return true
-        }
-
-        override fun writeAudioChunk(pcmBytes: ByteArray): Boolean {
-            if (!listening) return false
-            writtenBytes.add(pcmBytes)
-            return true
-        }
-
-        override fun stopAndTranscribe(): String? {
-            if (!listening) return null
-            listening = false
-            return mockTranscript
-        }
-
-        override fun retryLast(): String? = mockTranscript
-        override fun purgeCache(): Long = 1024L
-        override fun isListening(): Boolean = listening
-        override fun cancelListening(): Boolean {
-            listening = false
-            writtenBytes.clear()
-            return true
-        }
-        override fun destroyEngine() {
-            initialized = false
-            listening = false
-            writtenBytes.clear()
-        }
-    }
-
     @Test
     fun testSwitchKeyboardOrFinishInputViewWhileRecordingPreventsAlreadyRecordingError() = runTest(testDispatcher) {
-        val strictBridge = StrictNativeBridgeDelegate()
+        val strictBridge = VoiceToTextEngineTest.FakeNativeBridgeDelegate(strictMode = true)
         val testEngine = VoiceToTextEngine(bridge = strictBridge, ioDispatcher = testDispatcher)
         val recorder = FakeAudioCaptureRecorder()
         testEngine.initialize("test_key", tempDir)
@@ -615,6 +565,112 @@ class VoiceImeAudioAndInjectionTest {
             "Audio recorder must NOT remain capturing after switching keyboard or closing input view",
             recorder.isCapturing()
         )
+    }
+
+    @Test
+    fun testCancelDictationSessionCancelsInFlightTranscriptionAndPreventsCommit() = runTest(testDispatcher) {
+        val fakeIc = FakeInputConnection()
+        val fakePrefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = mutableMapOf<String, Any>()
+            override fun getString(key: String?, defValue: String?): String? = defValue ?: "test_key"
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = defValue
+            override fun getLong(key: String?, defValue: Long): Long = defValue
+            override fun getFloat(key: String?, defValue: Float): Float = defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+            override fun contains(key: String?): Boolean = false
+            override fun edit(): android.content.SharedPreferences.Editor = throw UnsupportedOperationException()
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+
+        var switchCalled = false
+        val service = object : VoiceInputMethodService() {
+            override fun getCurrentInputConnection(): android.view.inputmethod.InputConnection? = fakeIc.instance
+            override fun getSystemService(name: String): Any? = null
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences = fakePrefs
+            override fun switchToPreviousKeyboard(fallbackToPicker: Boolean): Boolean {
+                switchCalled = true
+                return false
+            }
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        val inFlightDeferred = CompletableDeferred<Unit>()
+        val proceedDeferred = CompletableDeferred<Unit>()
+
+        service.executeTranscriptionPipeline(
+            processingStatus = "Đang xử lý...",
+            action = {
+                inFlightDeferred.complete(Unit)
+                proceedDeferred.await()
+                Result.success("Văn bản này không bao giờ được phép commit")
+            },
+            fallbackError = "Lỗi transcription",
+            resetOnSuccess = false
+        )
+
+        // Advance dispatcher to enter the in-flight pipeline action
+        testDispatcher.scheduler.runCurrent()
+        assertTrue("Transcription pipeline should be started and awaiting STT", inFlightDeferred.isCompleted)
+        assertTrue("isProcessing must be true while transcription is in-flight", service.isProcessing)
+        assertTrue("transcriptionJob must be active", service.transcriptionJob?.isActive == true)
+
+        // User closes keyboard, switches app, or cancels mid-flight
+        service.cancelDictationSession()
+
+        // Verify state immediately after cancellation
+        assertFalse("isProcessing must be reset to false after cancelDictationSession", service.isProcessing)
+        assertNull("transcriptionJob reference must be null after cancelDictationSession", service.transcriptionJob)
+
+        // Allow delayed action to resume and complete all coroutine tasks
+        proceedDeferred.complete(Unit)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Verify that InputConnection was never touched and no auto-switch occurred
+        assertNull("No text should be committed to InputConnection", fakeIc.committedText)
+        assertEquals("beginBatchEdit should not be called", 0, fakeIc.beginBatchEditCount)
+        assertFalse("Auto switch must not be invoked on cancelled transcription", switchCalled)
+    }
+
+    @Test
+    fun testOnFinishInputViewCancelsInFlightTranscription() = runTest(testDispatcher) {
+        val fakeIc = FakeInputConnection()
+        val service = object : VoiceInputMethodService() {
+            override fun getCurrentInputConnection(): android.view.inputmethod.InputConnection? = fakeIc.instance
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        val inFlightDeferred = CompletableDeferred<Unit>()
+        val proceedDeferred = CompletableDeferred<Unit>()
+
+        service.executeTranscriptionPipeline(
+            processingStatus = "Đang xử lý...",
+            action = {
+                inFlightDeferred.complete(Unit)
+                proceedDeferred.await()
+                Result.success("Không được commit khi đóng bàn phím")
+            },
+            fallbackError = "Lỗi",
+            resetOnSuccess = false
+        )
+
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(service.isProcessing)
+
+        // Closing keyboard triggers onFinishInputView
+        service.onFinishInputView(true)
+
+        assertFalse(service.isProcessing)
+        assertNull(service.transcriptionJob)
+
+        proceedDeferred.complete(Unit)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(fakeIc.committedText)
     }
 }
 

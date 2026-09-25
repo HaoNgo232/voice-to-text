@@ -68,9 +68,10 @@ open class VoiceInputMethodService : InputMethodService() {
     private var openSettingsButton: Button? = null
 
     private var timerJob: Job? = null
+    internal var transcriptionJob: Job? = null
     private var sessionDurationSeconds: Long = 0L
     private var isErrorState: Boolean = false
-    private var isProcessing: Boolean = false
+    internal var isProcessing: Boolean = false
 
     private var activeApiKey: String = ""
 
@@ -282,7 +283,6 @@ open class VoiceInputMethodService : InputMethodService() {
             )
             setPadding(dp12, dp8, dp12, dp8)
             setOnClickListener {
-                cancelDictationSession()
                 switchToPreviousKeyboard(fallbackToPicker = true)
             }
         }
@@ -394,25 +394,18 @@ open class VoiceInputMethodService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
 
-        // Defensive cleanup: abort any dangling capture from previous sessions
-        if (audioRecorder.isCapturing() || engine.isListening()) {
-            cancelDictationSession()
-        }
+        // Defensive cleanup: abort any dangling capture or processing from previous sessions
+        cancelDictationSession()
 
         applyNavigationBarTheme(window?.window)
         applyBottomPadding()
         rootView?.let { ViewCompat.requestApplyInsets(it) }
         currentInputConnection?.requestCursorUpdates(InputConnection.CURSOR_UPDATE_IMMEDIATE)
-        statusTextView?.text = "Sẵn sàng"
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.INVISIBLE
         openSettingsButton?.visibility = View.GONE
         inlineRetryButton?.visibility = View.GONE
-        waveformView?.setDictating(false)
         isErrorState = false
-        isProcessing = false
-        activationStateMachine.reset()
-        updateMicButtonStyle(isSessionActive = false)
 
         // Re-read dynamic API key configuration in case user updated in MainActivity
         val currentKey = getApiKey()
@@ -436,10 +429,13 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     /**
-     * Immediately aborts any in-flight dictation or audio capture session,
+     * Immediately aborts any in-flight dictation, transcription, or audio capture session,
      * resetting recorder, engine, waveform, and timer to idle.
      */
     open fun cancelDictationSession() {
+        transcriptionJob?.cancel()
+        transcriptionJob = null
+        isProcessing = false
         if (audioRecorder.isCapturing() || engine.isListening()) {
             try {
                 audioRecorder.cancelCapture()
@@ -456,7 +452,6 @@ open class VoiceInputMethodService : InputMethodService() {
         waveformView?.setDictating(false)
         activationStateMachine.reset()
         updateMicButtonStyle(isSessionActive = false)
-        isProcessing = false
         if (!isErrorState) {
             statusTextView?.text = "Sẵn sàng"
         }
@@ -537,9 +532,7 @@ open class VoiceInputMethodService : InputMethodService() {
         isErrorState = false
 
         // Defensive cleanup: abort any dangling capture from previous sessions
-        if (audioRecorder.isCapturing() || engine.isListening()) {
-            cancelDictationSession()
-        }
+        cancelDictationSession()
 
         scope.launch {
             val started = engine.startListening()
@@ -590,7 +583,7 @@ open class VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun stopAndTranscribeSession() {
+    internal fun stopAndTranscribeSession() {
         stopTimer()
         waveformView?.setDictating(false)
         executeTranscriptionPipeline(
@@ -604,7 +597,7 @@ open class VoiceInputMethodService : InputMethodService() {
         )
     }
 
-    private fun retryLastTranscription() {
+    internal fun retryLastTranscription() {
         executeTranscriptionPipeline(
             processingStatus = "Đang xử lý lại...",
             action = { engine.retryLast() },
@@ -622,39 +615,49 @@ open class VoiceInputMethodService : InputMethodService() {
      * which leaves [ImeActivationStateMachine] stranded in ReleasePendingAfterStop state.
      * Instead, [isProcessing] flag safely absorbs any redundant taps without breaking touch streams.
      */
-    private fun executeTranscriptionPipeline(
+    internal fun executeTranscriptionPipeline(
         processingStatus: String,
         action: suspend () -> Result<String>,
         fallbackError: String,
         resetOnSuccess: Boolean
     ) {
+        transcriptionJob?.cancel()
         isProcessing = true
         statusTextView?.text = processingStatus
         inlineRetryButton?.visibility = View.GONE
         updateMicButtonStyle(isSessionActive = false)
-        scope.launch {
-            val result = action()
-            isProcessing = false
-            result.onSuccess { transcript ->
-                commitTextToInput(transcript)
-                statusTextView?.text = "Đã chèn văn bản"
-                isErrorState = false
-                inlineRetryButton?.visibility = View.GONE
-                if (resetOnSuccess) {
-                    activationStateMachine.reset()
-                }
-                updateMicButtonStyle(isSessionActive = false)
+        transcriptionJob = scope.launch {
+            try {
+                val result = action()
+                if (!isActive) return@launch
+                isProcessing = false
+                result.onSuccess { transcript ->
+                    if (!isActive) return@onSuccess
+                    commitTextToInput(transcript)
+                    statusTextView?.text = "Đã chèn văn bản"
+                    isErrorState = false
+                    inlineRetryButton?.visibility = View.GONE
+                    if (resetOnSuccess) {
+                        activationStateMachine.reset()
+                    }
+                    updateMicButtonStyle(isSessionActive = false)
 
-                // Auto-switch back to previous keyboard if enabled in settings
-                if (isAutoSwitchBackEnabled()) {
-                    switchToPreviousKeyboard(fallbackToPicker = false)
+                    // Auto-switch back to previous keyboard if enabled in settings
+                    if (isAutoSwitchBackEnabled()) {
+                        switchToPreviousKeyboard(fallbackToPicker = false)
+                    }
+                }.onFailure { err ->
+                    if (!isActive) return@onFailure
+                    val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
+                    statusTextView?.text = "Lỗi: $errorMsg"
+                    isErrorState = true
+                    inlineRetryButton?.visibility = View.VISIBLE
+                    updateMicButtonStyle(isSessionActive = false)
                 }
-            }.onFailure { err ->
-                val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
-                statusTextView?.text = "Lỗi: $errorMsg"
-                isErrorState = true
-                inlineRetryButton?.visibility = View.VISIBLE
-                updateMicButtonStyle(isSessionActive = false)
+            } finally {
+                if (!isActive) {
+                    isProcessing = false
+                }
             }
         }
     }
@@ -770,9 +773,7 @@ open class VoiceInputMethodService : InputMethodService() {
      */
     @Suppress("DEPRECATION")
     open fun switchToPreviousKeyboard(fallbackToPicker: Boolean = true): Boolean {
-        if (audioRecorder.isCapturing() || engine.isListening()) {
-            cancelDictationSession()
-        }
+        cancelDictationSession()
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         val switched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
