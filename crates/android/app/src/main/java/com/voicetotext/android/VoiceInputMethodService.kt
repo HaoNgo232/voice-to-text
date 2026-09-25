@@ -73,6 +73,16 @@ open class VoiceInputMethodService : InputMethodService() {
     private var isErrorState: Boolean = false
     internal var isProcessing: Boolean = false
 
+    internal var currentStatus: String = "Sẵn sàng"
+        private set
+    internal var currentMicButtonText: String = "Bắt đầu nói"
+        private set
+
+    internal fun updateStatusText(text: String) {
+        currentStatus = text
+        statusTextView?.text = text
+    }
+
     private var activeApiKey: String = ""
 
     companion object {
@@ -453,7 +463,7 @@ open class VoiceInputMethodService : InputMethodService() {
         activationStateMachine.reset()
         updateMicButtonStyle(isSessionActive = false)
         if (!isErrorState) {
-            statusTextView?.text = "Sẵn sàng"
+            updateStatusText("Sẵn sàng")
         }
     }
 
@@ -462,19 +472,27 @@ open class VoiceInputMethodService : InputMethodService() {
      * - Tap-to-toggle vs Press-and-Hold (350ms threshold) via [ImeActivationStateMachine].
      * - Never blocks or hijacks the mic button into retry mode.
      */
-    private fun handleMicTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
+    open fun handleMicTouchEvent(event: MotionEvent): Boolean {
+        val now = try {
+            if (event.eventTime > 0) event.eventTime else System.currentTimeMillis()
+        } catch (_: Throwable) {
+            System.currentTimeMillis()
+        }
+        val action = try { event.actionMasked } catch (_: Throwable) { event.action }
+        return handleMicTouchAction(action, now)
+    }
+
+    internal fun handleMicTouchAction(actionMasked: Int, now: Long): Boolean {
+        when (actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (isProcessing) {
                     return true
                 }
-                val now = System.currentTimeMillis()
                 val action = activationStateMachine.onDown(now)
                 executeActivationAction(action)
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                val now = System.currentTimeMillis()
                 val action = activationStateMachine.onUp(now)
                 if (!isProcessing) {
                     executeActivationAction(action)
@@ -492,7 +510,7 @@ open class VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun executeActivationAction(action: TouchAction) {
+    internal fun executeActivationAction(action: TouchAction) {
         when (action) {
             TouchAction.StartSession -> {
                 startDictationSession()
@@ -509,16 +527,16 @@ open class VoiceInputMethodService : InputMethodService() {
     /**
      * Checks if RECORD_AUDIO runtime permission is granted.
      */
-    fun hasRecordAudioPermission(): Boolean {
+    open fun hasRecordAudioPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun startDictationSession() {
+    internal fun startDictationSession() {
         if (!hasRecordAudioPermission()) {
-            statusTextView?.text = "Chưa cấp quyền Micro. Vui lòng mở ứng dụng để cấp quyền."
+            updateStatusText("Chưa cấp quyền Micro. Vui lòng mở ứng dụng để cấp quyền.")
             openSettingsButton?.visibility = View.VISIBLE
             inlineRetryButton?.visibility = View.GONE
             activationStateMachine.reset()
@@ -531,8 +549,21 @@ open class VoiceInputMethodService : InputMethodService() {
         inlineRetryButton?.visibility = View.GONE
         isErrorState = false
 
-        // Defensive cleanup: abort any dangling capture from previous sessions
-        cancelDictationSession()
+        // Defensive cleanup: abort any dangling capture from previous sessions without resetting the activation state machine
+        if (audioRecorder.isCapturing() || engine.isListening()) {
+            try {
+                audioRecorder.cancelCapture()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel audio capture", e)
+            }
+            try {
+                engine.cancelListening()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to cancel engine listening", e)
+            }
+        }
+        stopTimer()
+        waveformView?.setDictating(false)
 
         scope.launch {
             val started = engine.startListening()
@@ -549,7 +580,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
                     override fun onError(errorMessage: String) {
                         scope.launch {
-                            statusTextView?.text = "Lỗi thu âm: $errorMessage"
+                            updateStatusText("Lỗi thu âm: $errorMessage")
                             isErrorState = true
                             stopTimer()
                             waveformView?.setDictating(false)
@@ -561,7 +592,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
                 if (!captureStarted) {
                     engine.cancelListening()
-                    statusTextView?.text = "Lỗi: Không thể khởi động thiết bị thu âm"
+                    updateStatusText("Lỗi: Không thể khởi động thiết bị thu âm")
                     isErrorState = true
                     updateMicButtonStyle(isSessionActive = false)
                     activationStateMachine.reset()
@@ -569,13 +600,13 @@ open class VoiceInputMethodService : InputMethodService() {
                 }
 
                 isErrorState = false
-                statusTextView?.text = "Đang nghe..."
+                updateStatusText("Đang nghe...")
                 updateMicButtonStyle(isSessionActive = true)
                 waveformView?.setDictating(true)
                 startTimer()
             } else {
                 val errorMsg = started.exceptionOrNull()?.message ?: "Không thể bật ghi âm"
-                statusTextView?.text = "Lỗi: $errorMsg"
+                updateStatusText("Lỗi: $errorMsg")
                 isErrorState = true
                 updateMicButtonStyle(isSessionActive = false)
                 activationStateMachine.reset()
@@ -623,7 +654,7 @@ open class VoiceInputMethodService : InputMethodService() {
     ) {
         transcriptionJob?.cancel()
         isProcessing = true
-        statusTextView?.text = processingStatus
+        updateStatusText(processingStatus)
         inlineRetryButton?.visibility = View.GONE
         updateMicButtonStyle(isSessionActive = false)
         transcriptionJob = scope.launch {
@@ -634,7 +665,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 result.onSuccess { transcript ->
                     if (!isActive) return@onSuccess
                     commitTextToInput(transcript)
-                    statusTextView?.text = "Đã chèn văn bản"
+                    updateStatusText("Đã chèn văn bản")
                     isErrorState = false
                     inlineRetryButton?.visibility = View.GONE
                     if (resetOnSuccess) {
@@ -649,7 +680,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 }.onFailure { err ->
                     if (!isActive) return@onFailure
                     val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
-                    statusTextView?.text = "Lỗi: $errorMsg"
+                    updateStatusText("Lỗi: $errorMsg")
                     isErrorState = true
                     inlineRetryButton?.visibility = View.VISIBLE
                     updateMicButtonStyle(isSessionActive = false)
@@ -711,6 +742,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
     private fun updateMicButtonStyle(isSessionActive: Boolean) {
         val style = getMicButtonStyle(isSessionActive, isProcessing)
+        currentMicButtonText = style.text
         micButton?.apply {
             background = ImeUiHelper.createRoundedDrawable(
                 context = this@VoiceInputMethodService,

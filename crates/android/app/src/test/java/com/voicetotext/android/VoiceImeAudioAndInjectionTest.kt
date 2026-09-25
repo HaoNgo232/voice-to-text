@@ -672,5 +672,80 @@ class VoiceImeAudioAndInjectionTest {
 
         assertNull(fakeIc.committedText)
     }
+
+    @Test
+    fun testTapToToggleStartAndStopSuccessfullyTriggersTranscription() = runTest(testDispatcher) {
+        val fakeIc = FakeInputConnection()
+        val fakePrefs = object : android.content.SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = mutableMapOf<String, Any>()
+            override fun getString(key: String?, defValue: String?): String? = defValue ?: "test_key"
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = defValue
+            override fun getLong(key: String?, defValue: Long): Long = defValue
+            override fun getFloat(key: String?, defValue: Float): Float = defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+            override fun contains(key: String?): Boolean = false
+            override fun edit(): android.content.SharedPreferences.Editor = throw UnsupportedOperationException()
+            override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+
+        val service = object : VoiceInputMethodService() {
+            override fun getCurrentInputConnection(): android.view.inputmethod.InputConnection? = fakeIc.instance
+            override fun getSystemService(name: String): Any? = null
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences = fakePrefs
+            override fun hasRecordAudioPermission(): Boolean = true
+            override fun isAutoSwitchBackEnabled(): Boolean = false
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+        engine.initialize("test_key", tempDir)
+
+        val t0 = 1000L
+
+        // Tap 1: ACTION_DOWN -> starts dictation session
+        service.handleMicTouchAction(android.view.MotionEvent.ACTION_DOWN, t0)
+        testDispatcher.scheduler.runCurrent()
+
+        assertTrue("Audio capture should be started", fakeRecorder.isCapturing())
+        assertTrue("Engine should be listening", engine.isListening())
+
+        // Tap 1: ACTION_UP < 350ms (e.g. 120ms) -> confirms ToggleActive mode
+        service.handleMicTouchAction(android.view.MotionEvent.ACTION_UP, t0 + 120L)
+        assertEquals(ImeActivationState.ToggleActive, service.activationStateMachine.state)
+        assertTrue(service.activationStateMachine.isSessionActive)
+        assertEquals("Đang nghe...", service.currentStatus)
+        assertEquals("Dừng lại", service.currentMicButtonText)
+
+        // User speaks during toggle mode: emit some audio
+        val sampleChunk = byteArrayOf(11, 22, 33, 44)
+        fakeRecorder.emitChunk(sampleChunk)
+        mockBridge.mockTranscript = "Xin chào tôi đang kiểm tra nhấn để bật và dừng."
+
+        // Tap 2: ACTION_DOWN after 2 seconds (t0 + 2000ms)
+        val t1 = t0 + 2000L
+        service.handleMicTouchAction(android.view.MotionEvent.ACTION_DOWN, t1)
+
+        // Confirm action triggered StopAndTranscribe
+        assertEquals(ImeActivationState.ReleasePendingAfterStop, service.activationStateMachine.state)
+        assertTrue("Pipeline must switch to isProcessing = true", service.isProcessing)
+        assertEquals("Đang xử lý...", service.currentStatus)
+        assertEquals("Đang xử lý...", service.currentMicButtonText)
+
+        // Tap 2: ACTION_UP finishes release
+        service.handleMicTouchAction(android.view.MotionEvent.ACTION_UP, t1 + 100L)
+        assertEquals(ImeActivationState.Idle, service.activationStateMachine.state)
+
+        // Advance dispatcher to execute transcription pipeline
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Verify transcript committed into input
+        assertFalse("isProcessing must be false after completion", service.isProcessing)
+        assertEquals("Xin chào tôi đang kiểm tra nhấn để bật và dừng.", fakeIc.committedText)
+        assertEquals("Đã chèn văn bản", service.currentStatus)
+        assertEquals("Bắt đầu nói", service.currentMicButtonText)
+        assertFalse("Audio capture should be stopped", fakeRecorder.isCapturing())
+        assertFalse("A new session should NOT be started", engine.isListening())
+    }
 }
 
