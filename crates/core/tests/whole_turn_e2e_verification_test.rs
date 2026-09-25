@@ -616,15 +616,15 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_fails_fast_on_opus_failu
     // 3. Attempt transcription: should fail fast immediately during payload preparation
     let result = groq_adapter.transcribe(&speech_buf).await;
 
-    // 4. Assert that it returned RecognizerError::SerializationError
+    // 4. Assert that it returned RecognizerError::AudioEncodingError
     match result {
-        Err(RecognizerError::SerializationError(msg)) => {
+        Err(RecognizerError::AudioEncodingError(msg)) => {
             assert!(
                 msg.contains("Simulated Opus encoding failure for testing fail-fast"),
                 "Expected fail-fast error message, got: {msg}"
             );
         }
-        other => panic!("Expected RecognizerError::SerializationError, got: {other:?}"),
+        other => panic!("Expected RecognizerError::AudioEncodingError, got: {other:?}"),
     }
 
     // 5. Assert mock HTTP server received 0 requests (timed out waiting for incoming connection)

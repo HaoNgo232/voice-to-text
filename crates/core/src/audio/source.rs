@@ -323,6 +323,8 @@ impl DynamicAudioSource {
 
     /// Appends raw little-endian 16-bit PCM byte chunk.
     /// Only appends when recording is active.
+    #[allow(unknown_lints)]
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     pub fn push_pcm_bytes(&self, bytes: &[u8]) {
         let chunk: Vec<i16> = bytes
             .chunks_exact(2)

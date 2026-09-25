@@ -718,6 +718,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_service_audio_encoding_error_reporting_and_retry() {
+        let temp_dir = tempdir().expect("tempdir");
+        let encoding_err = "Speech recognition error: Audio encoding error: Opus encoding failed: Invalid frame rate";
+        let recognizer = Arc::new(FakeSpeechRecognizer::with_error(encoding_err));
+        let (service, injector) =
+            create_test_service_with_recognizer(recognizer.clone(), temp_dir.path());
+
+        let emitted_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let states_clone = emitted_states.clone();
+        service
+            .add_state_listener(Arc::new(move |state: &DictationState| {
+                states_clone.lock().unwrap().push(state.clone());
+            }))
+            .await;
+
+        let t0 = Instant::now();
+        service
+            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+            .await
+            .expect("start");
+
+        let err_res = service
+            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(800))
+            .await;
+
+        assert!(err_res.is_err());
+        assert_eq!(
+            service.current_activation_state().await,
+            ActivationState::Idle
+        );
+
+        let states = emitted_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 3);
+        assert_eq!(states[0], DictationState::SessionActive);
+        assert_eq!(states[1], DictationState::Transcribing);
+        match &states[2] {
+            DictationState::Error {
+                error_message,
+                buffer_duration_sec,
+            } => {
+                assert!(
+                    error_message.contains("Audio encoding error: Opus encoding failed"),
+                    "Expected AudioEncodingError message, got: {error_message}"
+                );
+                assert!(*buffer_duration_sec > 0.0);
+            }
+            other => panic!("Expected Error state, got {:?}", other),
+        }
+
+        // Zero re-speaking retry succeeds
+        let recovered = "Khôi phục thành công sau khi sửa lỗi encoding";
+        recognizer.set_canned_text(recovered);
+        let retried = service.retry_last().await.expect("retry last");
+        assert_eq!(retried, recovered);
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(recovered));
+    }
+
+    #[tokio::test]
     async fn test_service_emits_dictation_states_on_success_lifecycle() {
         let temp_dir = tempdir().expect("tempdir");
         let text = "Kiểm tra chu trình phát sự kiện DictationState.";

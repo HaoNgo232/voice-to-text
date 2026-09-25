@@ -49,6 +49,9 @@ pub enum RecognizerError {
     #[error("Serialization / parsing error: {0}")]
     SerializationError(String),
 
+    #[error("Audio encoding error: {0}")]
+    AudioEncodingError(String),
+
     #[error("Simulated recognizer error: {0}")]
     SimulationError(String),
 }

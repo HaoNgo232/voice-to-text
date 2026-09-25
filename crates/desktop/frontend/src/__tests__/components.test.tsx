@@ -480,6 +480,26 @@ describe('Frontend Components Unit Tests', () => {
       fireEvent.click(retryBtn);
       expect(onRetry).toHaveBeenCalledTimes(1);
     });
+
+    it('renders retry state with [Lỗi nén âm thanh] when audio encoding fails', () => {
+      const onRetry = vi.fn();
+      render(
+        <FloatingDictationBar
+          state="retry"
+          errorMessage="Audio encoding error: Opus encoding failed: Invalid packet structure"
+          onRetry={onRetry}
+        />
+      );
+
+      const bar = screen.getByTestId('floating-dictation-bar');
+      expect(bar).toHaveClass('state-retry');
+      expect(screen.getByText('Lỗi nén âm thanh')).toBeInTheDocument();
+
+      const retryBtn = screen.getByTestId('btn-bar-retry');
+      expect(retryBtn).toHaveTextContent('Thử lại');
+      fireEvent.click(retryBtn);
+      expect(onRetry).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('IndicatorApp Floating Overlay State Machine & Snippet Feedback', () => {

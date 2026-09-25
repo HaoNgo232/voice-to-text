@@ -20,6 +20,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -63,14 +64,14 @@ open class VoiceInputMethodService : InputMethodService() {
     private var timerTextView: TextView? = null
     private var waveformView: WaveformView? = null
     private var micButton: Button? = null
-    private var inlineRetryButton: Button? = null
+    internal var inlineRetryButton: Button? = null
     private var switchButton: Button? = null
     private var openSettingsButton: Button? = null
 
     private var timerJob: Job? = null
     internal var transcriptionJob: Job? = null
     private var sessionDurationSeconds: Long = 0L
-    private var isErrorState: Boolean = false
+    internal var isErrorState: Boolean = false
     internal var isProcessing: Boolean = false
 
     internal var currentStatus: String = "Sẵn sàng"
@@ -701,17 +702,35 @@ open class VoiceInputMethodService : InputMethodService() {
                     }
                 }.onFailure { err ->
                     if (!isActive) return@onFailure
-                    val errorMsg = err.message?.takeIf { it.isNotBlank() } ?: fallbackError
-                    updateStatusText("Lỗi: $errorMsg")
+                    val friendlyMsg = formatUserFriendlyError(err.message, fallbackError)
+                    updateStatusText(friendlyMsg)
                     isErrorState = true
                     inlineRetryButton?.visibility = View.VISIBLE
                     updateMicButtonStyle(isSessionActive = false)
+                    if (friendlyMsg.contains("Lỗi nén âm thanh", ignoreCase = true)) {
+                        runCatching {
+                            Toast.makeText(this@VoiceInputMethodService, friendlyMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             } finally {
                 if (!isActive) {
                     isProcessing = false
                 }
             }
+        }
+    }
+
+    internal fun formatUserFriendlyError(rawMessage: String?, fallbackError: String): String {
+        val errorMsg = rawMessage?.takeIf { it.isNotBlank() } ?: fallbackError
+        return when {
+            errorMsg.contains("Audio encoding error", ignoreCase = true) ||
+            errorMsg.contains("Opus encoding failed", ignoreCase = true) ->
+                "Lỗi nén âm thanh: Không thể nén Opus"
+            errorMsg.contains("API key is missing", ignoreCase = true) ->
+                "Chưa cấu hình API Key. Vui lòng mở Cài đặt."
+            errorMsg.startsWith("Lỗi:") -> errorMsg
+            else -> "Lỗi: $errorMsg"
         }
     }
 

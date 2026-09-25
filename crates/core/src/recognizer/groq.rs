@@ -208,8 +208,9 @@ impl GroqWhisperAdapter {
     /// Prepares the audio payload using instance configuration, allowing simulated failures during testing.
     pub fn prepare_payload(&self, audio: &AudioBuffer) -> Result<AudioPayload, RecognizerError> {
         if self.config.simulate_opus_failure {
-            Err(RecognizerError::SerializationError(
-                "Simulated Opus encoding failure for testing fail-fast".to_string(),
+            Err(RecognizerError::AudioEncodingError(
+                "Opus encoding failed: Simulated Opus encoding failure for testing fail-fast"
+                    .to_string(),
             ))
         } else {
             Self::prepare_audio_payload(audio)
@@ -249,7 +250,7 @@ impl GroqWhisperAdapter {
                 filename: "audio.ogg",
                 mime_type: "audio/ogg",
             }),
-            Err(e) => Err(RecognizerError::SerializationError(format!(
+            Err(e) => Err(RecognizerError::AudioEncodingError(format!(
                 "Opus encoding failed: {e}"
             ))),
         }
@@ -550,7 +551,7 @@ mod tests {
         .unwrap_err();
 
         match err {
-            RecognizerError::SerializationError(msg) => {
+            RecognizerError::AudioEncodingError(msg) => {
                 assert!(
                     msg.contains("Opus encoding failed"),
                     "Error message must specify Opus encoding failed: {msg}"
@@ -560,7 +561,7 @@ mod tests {
                     "Error message must propagate cause: {msg}"
                 );
             }
-            other => panic!("Expected RecognizerError::SerializationError, got: {other:?}"),
+            other => panic!("Expected RecognizerError::AudioEncodingError, got: {other:?}"),
         }
     }
 

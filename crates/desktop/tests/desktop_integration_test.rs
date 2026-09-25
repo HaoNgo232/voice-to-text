@@ -541,3 +541,103 @@ async fn test_desktop_zero_respeaking_retry_resilience() {
         }
     }
 }
+
+#[tokio::test]
+async fn test_desktop_audio_encoding_error_reporting_and_retry() {
+    let temp_dir = tempdir().expect("tempdir");
+    let initial_clipboard = "Nội dung ban đầu trong clipboard";
+    let encoding_err_text =
+        "Speech recognition error: Audio encoding error: Opus encoding failed: Invalid frame rate";
+    let recovered_text = "Thử lại thành công sau khi sửa lỗi encoding âm thanh.";
+
+    let recognizer = Arc::new(FakeSpeechRecognizer::with_error(encoding_err_text));
+    let (service, source, cb_state, kb_sim) = create_test_service_with_clipboard_injector(
+        recognizer.clone(),
+        temp_dir.path(),
+        initial_clipboard,
+    );
+
+    let recorded_states = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let states_sink = recorded_states.clone();
+    service
+        .add_state_listener(Arc::new(move |state: &DictationState| {
+            states_sink.lock().unwrap().push(state.clone());
+        }))
+        .await;
+
+    let t0 = Instant::now();
+
+    // 1. User starts Push-to-Talk session and speaks
+    service
+        .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
+        .await
+        .expect("press");
+    let speech_samples: Vec<i16> = (100..=2000).collect();
+    source.push_samples(&speech_samples);
+
+    // 2. User releases hotkey -> Opus encoding fails fast
+    let res = service
+        .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(700))
+        .await;
+    assert!(res.is_err());
+
+    // 3. Audio buffer is preserved on disk despite encoding failure
+    {
+        let engine = service.engine();
+        let engine_lock = engine.lock().await;
+        let last_audio = engine_lock.last_audio().expect("last audio preserved");
+        assert_eq!(last_audio.samples, speech_samples);
+    }
+
+    // 4. Verify indicator overlay received Error state with specific message
+    {
+        let states = recorded_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 3);
+        assert_eq!(states[0], DictationState::SessionActive);
+        assert_eq!(states[1], DictationState::Transcribing);
+        match &states[2] {
+            DictationState::Error {
+                error_message,
+                buffer_duration_sec,
+            } => {
+                assert!(
+                    error_message.contains("Audio encoding error: Opus encoding failed"),
+                    "Expected AudioEncodingError message, got: {error_message}"
+                );
+                assert!(*buffer_duration_sec > 0.0);
+            }
+            other => panic!("Expected Error, got {:?}", other),
+        }
+    }
+
+    // 5. Zero-respeaking retry succeeds
+    recognizer.set_canned_text(recovered_text);
+    let retry_res = service.retry_last().await.expect("retry succeeded");
+    assert_eq!(retry_res, recovered_text);
+
+    // 6. Verify text was injected and clipboard restored
+    {
+        let state = cb_state.lock().unwrap();
+        assert_eq!(state.set_text_calls.last().unwrap(), recovered_text);
+        assert_eq!(kb_sim.events(), vec![PasteShortcut::CtrlV]);
+        assert_eq!(
+            state.current,
+            ClipboardContent::Text(initial_clipboard.to_string())
+        );
+    }
+
+    // 7. Verify indicator state transitioned to Success
+    {
+        let states = recorded_states.lock().unwrap().clone();
+        assert_eq!(states.len(), 5);
+        assert_eq!(states[3], DictationState::Transcribing);
+        match &states[4] {
+            DictationState::Success {
+                transcript_snippet, ..
+            } => {
+                assert!(transcript_snippet.contains("Thử lại"));
+            }
+            other => panic!("Expected Success, got {:?}", other),
+        }
+    }
+}

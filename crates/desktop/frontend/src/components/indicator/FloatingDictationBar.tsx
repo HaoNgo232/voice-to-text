@@ -186,7 +186,9 @@ export const FloatingDictationBar: React.FC<FloatingDictationBarProps> = ({
 
         {state === 'retry' && (
           <div className="f-bar-text" data-testid="f-bar-status" title={errorMessage}>
-            Lỗi mạng (Audio đã lưu)
+            {errorMessage?.includes('Audio encoding error') || errorMessage?.includes('Opus')
+              ? 'Lỗi nén âm thanh'
+              : 'Lỗi mạng (Audio đã lưu)'}
           </div>
         )}
       </div>

@@ -832,6 +832,95 @@ class VoiceImeAudioAndInjectionTest {
         assertTrue("commitTextToInput must succeed even if requestCursorUpdates fails", commitSuccess)
         assertEquals("Kiểm tra an toàn", fakeIc.committedText)
     }
+
+    @Test
+    fun testFormatUserFriendlyErrorMappings() {
+        val service = VoiceInputMethodService()
+
+        // 1. Audio encoding error
+        val encodingError = "Transcription failed: Speech recognition error: Audio encoding error: Opus encoding failed: corrupted buffer"
+        assertEquals(
+            "Lỗi nén âm thanh: Không thể nén Opus",
+            service.formatUserFriendlyError(encodingError, "Lỗi mặc định")
+        )
+
+        // 2. Direct Opus error
+        val opusError = "Opus encoding failed: Frame size invalid"
+        assertEquals(
+            "Lỗi nén âm thanh: Không thể nén Opus",
+            service.formatUserFriendlyError(opusError, "Lỗi mặc định")
+        )
+
+        // 3. API key is missing
+        val apiKeyError = "Groq API key is missing. Set GROQ_API_KEY environment variable or provide it in config."
+        assertEquals(
+            "Chưa cấu hình API Key. Vui lòng mở Cài đặt.",
+            service.formatUserFriendlyError(apiKeyError, "Lỗi mặc định")
+        )
+
+        // 4. Other network/API error
+        val networkError = "504 Gateway Timeout: Unable to contact Groq LPU"
+        assertEquals(
+            "Lỗi: 504 Gateway Timeout: Unable to contact Groq LPU",
+            service.formatUserFriendlyError(networkError, "Lỗi mặc định")
+        )
+
+        // 5. Fallback on null/blank
+        assertEquals(
+            "Lỗi: Chưa thu được âm thanh",
+            service.formatUserFriendlyError(null, "Chưa thu được âm thanh")
+        )
+        assertEquals(
+            "Lỗi: Chưa thu được âm thanh",
+            service.formatUserFriendlyError("   ", "Chưa thu được âm thanh")
+        )
+    }
+
+    @Test
+    fun testExecuteTranscriptionPipelineAudioEncodingErrorUpdatesStatusAndSetsErrorState() = runTest(testDispatcher) {
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        val encodingErrorMsg = "Transcription failed: Speech recognition error: Audio encoding error: Opus encoding failed: invalid frame"
+        service.executeTranscriptionPipeline(
+            processingStatus = "Đang xử lý...",
+            action = { Result.failure(IllegalStateException(encodingErrorMsg)) },
+            fallbackError = "Lỗi",
+            resetOnSuccess = false
+        )
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse("isProcessing must be false after completion", service.isProcessing)
+        assertTrue("isErrorState must be true to allow zero-respeaking retry", service.isErrorState)
+        assertEquals("Lỗi nén âm thanh: Không thể nén Opus", service.currentStatus)
+    }
+
+    @Test
+    fun testExecuteTranscriptionPipelineApiKeyMissingUpdatesStatusAndSetsErrorState() = runTest(testDispatcher) {
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        val apiKeyMsg = "Groq API key is missing. Set GROQ_API_KEY environment variable or provide it in config."
+        service.executeTranscriptionPipeline(
+            processingStatus = "Đang xử lý...",
+            action = { Result.failure(IllegalStateException(apiKeyMsg)) },
+            fallbackError = "Lỗi",
+            resetOnSuccess = false
+        )
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse("isProcessing must be false after completion", service.isProcessing)
+        assertTrue("isErrorState must be true", service.isErrorState)
+        assertEquals("Chưa cấu hình API Key. Vui lòng mở Cài đặt.", service.currentStatus)
+    }
 }
 
 

@@ -575,4 +575,38 @@ mod tests {
         bridge.cancel_listening().expect("cancel listening");
         assert!(!bridge.is_listening());
     }
+
+    #[test]
+    fn test_bridge_core_audio_encoding_error_reporting() {
+        let temp_dir = tempdir().expect("tempdir");
+        let bridge = AndroidBridgeCore::new();
+
+        let groq_config = GroqConfig::new("test_key").with_simulate_opus_failure(true);
+        let groq_rec = Arc::new(GroqWhisperAdapter::new(groq_config));
+
+        bridge
+            .init_engine("test_key", temp_dir.path(), Some(groq_rec))
+            .expect("init engine");
+
+        bridge.start_listening().expect("start listening");
+        let audio_data = vec![10i16; 16000];
+        bridge.write_audio_samples(&audio_data);
+
+        let res = bridge.stop_and_transcribe();
+        assert!(res.is_err(), "Must fail fast with AudioEncodingError");
+        let err_msg = res.unwrap_err();
+        assert!(
+            err_msg.contains("Audio encoding error: Opus encoding failed"),
+            "Error message must contain Audio encoding error: Opus encoding failed, but got: {err_msg}"
+        );
+
+        // Verify that retry_last retains the buffer even after an encoding failure
+        let retry_res = bridge.retry_last();
+        assert!(retry_res.is_err());
+        let retry_err = retry_res.unwrap_err();
+        assert!(
+            retry_err.contains("Audio encoding error: Opus encoding failed"),
+            "Retry error must also report Audio encoding error: {retry_err}"
+        );
+    }
 }
