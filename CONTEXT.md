@@ -8,21 +8,37 @@ Cross-platform low-latency voice-to-text dictation system that auto-injects tran
 A single continuous voice input cycle from user activation, audio recording, cloud STT transcription, to text injection.
 _Avoid_: Recording, task, voice command
 
+**Whole-Turn Dictation**:
+An atomic dictation cycle where the complete speech utterance (from trigger to stop) is captured and transcribed as a single continuous context, preserving Vietnamese diacritics and Whisper cross-attention.
+_Avoid_: VAD chunking, audio slicing, partial sentence chopping
+
 **Audio Buffer**:
-The locally stored raw audio of the current and recent dictation sessions, preserved for immediate retries without re-speaking.
+The locally preserved raw audio samples of recent dictation sessions, stored on disk for 24 hours to enable zero-respeaking retries.
 _Avoid_: Audio file, voice memo, temp recording
 
+**Audio Payload**:
+The ephemeral, highly compressed in-memory byte stream (Ogg Opus at 24 kbps) prepared strictly for network transmission to the STT Provider.
+_Avoid_: Upload file, disk audio, WAV multipart
+
+**Fail-Fast Transport**:
+The architectural policy where audio serialization or compression failures terminate immediately with explicit error reporting (<1ms), without silent fallback to heavy formats.
+_Avoid_: Silent degradation, fallback loop, automatic WAV fallback
+
 **Text Injection**:
-The mechanism of inserting transcribed text directly into the currently focused input field across desktop and mobile.
+The mechanism of inserting transcribed text directly into the focused input field (clipboard paste on desktop, InputConnection.commitText on Android).
 _Avoid_: Auto-typing, paste action, text inputting
 
 **Transcription History**:
-The local storage of past transcripts and audio references, subject to automatic cleanup to conserve disk space.
+The persistent local storage of past transcripts and audio references, subject to automatic cleanup to conserve storage space.
 _Avoid_: Chat history, logs, voice log
 
-**Floating Dictation Bar**:
-The lightweight overlay widget on Android that attaches above the active soft keyboard to trigger voice input.
-_Avoid_: Virtual keyboard, custom IME, floating bubble
+**Android Voice IME**:
+The official Android InputMethodService client that replaces the soft keyboard for voice input and atomically commits text.
+_Avoid_: Accessibility overlay, floating bar, keyboard helper
+
+**Desktop Floating Pill**:
+The lightweight, transparent, always-on-top overlay indicator on desktop showing current recording and transcription status.
+_Avoid_: Modal window, notification banner, status bar icon
 
 **Activation Mode**:
 The interaction pattern for triggering dictation (supporting both Push-to-Talk and Toggle).
@@ -33,9 +49,9 @@ The automated cleanup strategy that purges audio recordings after 24 hours while
 _Avoid_: Cache expiry, garbage collection
 
 **STT Provider**:
-The low-latency cloud speech recognition service (defaulting to Groq Whisper).
+The low-latency cloud speech recognition service (defaulting to Groq Whisper `whisper-large-v3-turbo`).
 _Avoid_: AI model, voice engine
 
 **Retry Toast**:
-The interactive system notification shown on failure, allowing one-click retry from the current Audio Buffer or manual clipboard copying.
+The interactive notification shown on failure, allowing one-click retry from the current Audio Buffer with zero re-speaking.
 _Avoid_: Error popup, alert dialog
