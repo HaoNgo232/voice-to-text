@@ -54,7 +54,7 @@ The automated cleanup strategy that purges audio recordings after 24 hours while
 _Avoid_: Cache expiry, garbage collection
 
 **STT Provider**:
-The low-latency cloud speech recognition service (defaulting to Groq Whisper `whisper-large-v3-turbo`).
+The low-latency cloud speech recognition service (supporting Groq Whisper `whisper-large-v3-turbo` and Google Gemini multimodal STT `gemini-3.8-flash` / `gemini-3.5-flash-lite`).
 _Avoid_: AI model, voice engine
 
 **Retry Toast**:
