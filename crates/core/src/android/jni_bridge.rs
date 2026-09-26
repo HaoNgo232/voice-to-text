@@ -175,7 +175,7 @@ impl AndroidBridgeCore {
         });
 
         engine
-            .start_recording()
+            .start_session()
             .map_err(|e| format!("Failed to start listening: {e}"))
     }
 

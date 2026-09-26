@@ -2,65 +2,36 @@ package com.voicetotext.android
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * High-level state representing the Dictation Session lifecycle on Android.
- */
-sealed class EngineState {
-    object Idle : EngineState()
-    object Listening : EngineState()
-    object Transcribing : EngineState()
-    data class Success(val transcript: String) : EngineState()
-    data class Error(val message: String, val canRetry: Boolean) : EngineState()
-}
-
-/**
  * Interface abstracting the native bridge calls to enable 100% hermetic unit testing
  * without requiring the compiled C-ABI .so file in local JUnit tests.
+ * Provides default implementation delegating directly to [VoiceToTextBridge].
  */
 interface NativeBridgeDelegate {
-    fun initEngine(apiKey: String, cacheDir: String): Boolean
-    fun startListening(): Boolean
-    fun writeAudioChunk(pcmBytes: ByteArray): Boolean
-    fun stopAndTranscribe(): String?
-    fun retryLast(): String?
-    fun purgeCache(): Long
-    fun isListening(): Boolean
-    fun cancelListening(): Boolean
-    fun destroyEngine()
-}
-
-/**
- * Default implementation forwarding directly to `VoiceToTextBridge` JNI methods.
- */
-class DefaultNativeBridgeDelegate : NativeBridgeDelegate {
-    override fun initEngine(apiKey: String, cacheDir: String) = VoiceToTextBridge.initEngine(apiKey, cacheDir)
-    override fun startListening() = VoiceToTextBridge.startListening()
-    override fun writeAudioChunk(pcmBytes: ByteArray) = VoiceToTextBridge.writeAudioChunk(pcmBytes)
-    override fun stopAndTranscribe() = VoiceToTextBridge.stopAndTranscribe()
-    override fun retryLast() = VoiceToTextBridge.retryLast()
-    override fun purgeCache() = VoiceToTextBridge.purgeCache()
-    override fun isListening() = VoiceToTextBridge.isListening()
-    override fun cancelListening() = VoiceToTextBridge.cancelListening()
-    override fun destroyEngine() = VoiceToTextBridge.destroyEngine()
+    fun initEngine(apiKey: String, cacheDir: String): Boolean = VoiceToTextBridge.initEngine(apiKey, cacheDir)
+    fun startListening(): Boolean = VoiceToTextBridge.startListening()
+    fun writeAudioChunk(pcmBytes: ByteArray): Boolean = VoiceToTextBridge.writeAudioChunk(pcmBytes)
+    fun stopAndTranscribe(): String? = VoiceToTextBridge.stopAndTranscribe()
+    fun retryLast(): String? = VoiceToTextBridge.retryLast()
+    fun purgeCache(): Long = VoiceToTextBridge.purgeCache()
+    fun isListening(): Boolean = VoiceToTextBridge.isListening()
+    fun cancelListening(): Boolean = VoiceToTextBridge.cancelListening()
+    fun destroyEngine() {
+        VoiceToTextBridge.destroyEngine()
+    }
 }
 
 /**
  * Kotlin controller managing the DictationEngine lifecycle, audio feeding,
- * and state transitions for the Voice IME and MainActivity.
+ * and transcription for the Voice IME and MainActivity.
  */
 class VoiceToTextEngine(
-    private val bridge: NativeBridgeDelegate = DefaultNativeBridgeDelegate(),
+    private val bridge: NativeBridgeDelegate = object : NativeBridgeDelegate {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    private val _state = MutableStateFlow<EngineState>(EngineState.Idle)
-    val state: StateFlow<EngineState> = _state.asStateFlow()
-
     private var isInitialized: Boolean = false
 
     /**
@@ -76,7 +47,6 @@ class VoiceToTextEngine(
                 error("Không thể khởi tạo native engine")
             }
             isInitialized = true
-            _state.value = EngineState.Idle
         }
     }
 
@@ -90,7 +60,6 @@ class VoiceToTextEngine(
             if (!ok) {
                 error("Không thể bật lắng nghe")
             }
-            _state.value = EngineState.Listening
         }
     }
 
@@ -108,13 +77,7 @@ class VoiceToTextEngine(
     suspend fun stopAndTranscribe(): Result<String> = withContext(ioDispatcher) {
         runCatching {
             check(isInitialized) { "Engine chưa được khởi tạo" }
-            _state.value = EngineState.Transcribing
-            val transcript = bridge.stopAndTranscribe()
-                ?: error("Chưa thu được âm thanh")
-            _state.value = EngineState.Success(transcript)
-            transcript
-        }.onFailure { ex ->
-            _state.value = EngineState.Error(ex.message ?: "Phiên âm thất bại", canRetry = true)
+            bridge.stopAndTranscribe() ?: error("Chưa thu được âm thanh")
         }
     }
 
@@ -124,13 +87,7 @@ class VoiceToTextEngine(
     suspend fun retryLast(): Result<String> = withContext(ioDispatcher) {
         runCatching {
             check(isInitialized) { "Engine chưa được khởi tạo" }
-            _state.value = EngineState.Transcribing
-            val transcript = bridge.retryLast()
-                ?: error("Chưa thu được âm thanh")
-            _state.value = EngineState.Success(transcript)
-            transcript
-        }.onFailure { ex ->
-            _state.value = EngineState.Error(ex.message ?: "Thử lại thất bại", canRetry = true)
+            bridge.retryLast() ?: error("Chưa thu được âm thanh")
         }
     }
 
@@ -150,11 +107,10 @@ class VoiceToTextEngine(
     fun isListening(): Boolean = bridge.isListening()
 
     /**
-     * Cancels active audio recording session and resets state to Idle.
+     * Cancels active audio recording session and resets state.
      */
     fun cancelListening(): Result<Unit> = runCatching {
         bridge.cancelListening()
-        _state.value = EngineState.Idle
     }
 
     /**
@@ -165,6 +121,5 @@ class VoiceToTextEngine(
             runCatching { bridge.destroyEngine() }
         }
         isInitialized = false
-        _state.value = EngineState.Idle
     }
 }

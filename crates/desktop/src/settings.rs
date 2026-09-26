@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::activation::ActivationMode;
 
@@ -59,23 +59,10 @@ impl SettingsStore {
     /// Creates or loads a SettingsStore from the given file path.
     pub fn new(settings_file: impl Into<PathBuf>) -> Self {
         let settings_file = settings_file.into();
-        let settings = if settings_file.exists() {
-            match fs::read_to_string(&settings_file) {
-                Ok(content) => match serde_json::from_str::<DesktopSettings>(&content) {
-                    Ok(parsed) => parsed,
-                    Err(err) => {
-                        error!("Failed to parse settings from {:?}: {err}", settings_file);
-                        DesktopSettings::default()
-                    }
-                },
-                Err(err) => {
-                    error!("Failed to read settings from {:?}: {err}", settings_file);
-                    DesktopSettings::default()
-                }
-            }
-        } else {
-            DesktopSettings::default()
-        };
+        let settings = fs::read_to_string(&settings_file)
+            .ok()
+            .and_then(|content| serde_json::from_str(&content).ok())
+            .unwrap_or_default();
 
         Self {
             settings_file,

@@ -41,8 +41,11 @@ async fn test_full_turn_continuous_capture_no_trailing_truncation() {
     total_expected_samples.extend_from_slice(&trailing_chunk);
     source.push_samples(&trailing_chunk);
 
-    // 4. Trigger release: stop capture, guarantee drain of all samples, save to disk, and transcribe
-    let result = engine.trigger_release().await.expect("trigger release");
+    // 4. Stop capture, guarantee drain of all samples, save to disk, and transcribe
+    let result = engine
+        .stop_and_transcribe()
+        .await
+        .expect("stop and transcribe");
     assert_eq!(result, expected_transcript);
     assert!(!engine.is_recording());
 

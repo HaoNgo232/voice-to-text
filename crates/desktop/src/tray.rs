@@ -66,9 +66,6 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
             }
             MENU_CANCEL_DICTATION => {
                 info!("Tray menu: Cancel Dictation");
-                if let Some(indicator_win) = app.get_webview_window("indicator") {
-                    let _ = indicator_win.hide();
-                }
                 if let Some(service) = app.try_state::<Arc<crate::service::DesktopService>>() {
                     let service = service.inner().clone();
                     tauri::async_runtime::spawn(async move {

@@ -9,6 +9,7 @@ import {
   MagicWandIcon,
 } from '../icons';
 import { safeInvoke } from '../../utils/ipc';
+import { formatTimer, formatTimestamp } from '../../utils/format';
 import type { HistoryItemDto } from '../../types';
 
 interface TranscriptionHistoryListProps {
@@ -94,29 +95,6 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
     }
   };
 
-  const formatDuration = (sec: number): string => {
-    const totalSec = Math.max(0, Math.round(sec));
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return `${mins}:${String(secs).padStart(2, '0')}`;
-  };
-
-  const formatTimestamp = (item: HistoryItemDto): string => {
-    if (item.timestamp_formatted) return item.timestamp_formatted;
-    if (!item.timestamp) return '';
-    try {
-      const d = new Date(item.timestamp_epoch_ms || item.timestamp);
-      if (!isNaN(d.getTime())) {
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        const hours = String(d.getHours()).padStart(2, '0');
-        const mins = String(d.getMinutes()).padStart(2, '0');
-        return `${hours}:${mins} · ${day}/${month}/${year}`;
-      }
-    } catch {}
-    return item.timestamp.split('.')[0].replace('T', ' ');
-  };
 
   return (
     <section className="window-card history-panel flex flex-col h-auto lg:h-full lg:self-stretch min-h-0" id="historySection">
@@ -155,7 +133,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                 <div className="history-top flex items-center justify-between flex-wrap gap-2">
                   <div className="history-time flex items-center gap-1.5 font-mono text-[11px] text-[var(--text-secondary)]">
                     <ClockIcon width={12} height={12} />
-                    <span>{formatTimestamp(item)}</span>
+                    <span>{formatTimestamp(item.timestamp_epoch_ms || item.timestamp, item.timestamp_formatted)}</span>
                   </div>
 
                   <div className="history-meta-tags flex items-center gap-1.5 flex-wrap">
@@ -200,7 +178,7 @@ export const TranscriptionHistoryList: React.FC<TranscriptionHistoryListProps> =
                           fontFamily: 'var(--font-mono)',
                         }}
                       >
-                        {formatDuration(item.duration_sec)}
+                        {formatTimer(item.duration_sec)}
                       </span>
                     </div>
                   ) : (

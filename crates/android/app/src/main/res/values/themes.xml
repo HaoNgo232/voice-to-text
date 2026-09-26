@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.VoiceToText" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <style name="Theme.VoiceToText" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Primary brand colors -->
         <item name="colorPrimary">@color/color_primary</item>
-        <item name="colorPrimaryVariant">@color/color_primary_variant</item>
-        <item name="colorOnPrimary">@color/color_on_primary</item>
-
-        <!-- Secondary brand colors -->
-        <item name="colorSecondary">@color/color_secondary</item>
+        <item name="colorPrimaryDark">@color/color_primary_variant</item>
+        <item name="colorAccent">@color/color_accent</item>
 
         <!-- Window background and status bar matching minimalist-ui -->
         <item name="android:windowBackground">@color/color_background</item>

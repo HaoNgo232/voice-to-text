@@ -34,8 +34,8 @@ class WaveformView @JvmOverloads constructor(
     private var currentAmplitude: Float = 0.5f
 
     companion object {
-        private const val COLOR_IDLE = 0xFFEAEAEA.toInt() // Minimalist border/muted gray
-        private const val COLOR_ACTIVE = 0xFF9F2F2D.toInt() // Minimalist pastel red accent
+        private const val COLOR_IDLE = ImeUiHelper.COLOR_BORDER
+        private const val COLOR_ACTIVE = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT
     }
 
     init {

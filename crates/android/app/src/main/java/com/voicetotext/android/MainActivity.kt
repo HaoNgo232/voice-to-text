@@ -46,9 +46,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var autoSwitchBackSwitch: androidx.appcompat.widget.SwitchCompat
 
     companion object {
-        const val PREFS_NAME = ImeSettings.PREFS_NAME
-        const val KEY_GROQ_API_KEY = ImeSettings.KEY_GROQ_API_KEY
-        const val KEY_AUTO_SWITCH_BACK = ImeSettings.KEY_AUTO_SWITCH_BACK
         private const val REQUEST_RECORD_AUDIO = 101
     }
 
@@ -83,14 +80,11 @@ class MainActivity : AppCompatActivity() {
             val systemBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bottomNav = maxOf(systemBars.bottom, navBars.bottom)
-            val fallbackNav = if (bottomNav > 0) bottomNav else getNavigationBarHeightFallback()
             val effectiveBottom = if (imeInsets.bottom > 0) {
                 imeInsets.bottom + dp16
             } else {
-                fallbackNav + dp16
+                systemBars.bottom + dp16
             }
             view.updatePadding(
                 left = systemBars.left,
@@ -414,7 +408,7 @@ class MainActivity : AppCompatActivity() {
         // Step 2: Input Method enabled check
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         val enabledList = imm?.enabledInputMethodList
-        val isImeActive = ImeStatusChecker.isImeEnabled(enabledList, packageName)
+        val isImeActive = enabledList?.any { it.packageName == packageName } == true
 
         if (isImeActive) {
             imeStatusLabel.text = "Trạng thái: [Đã bật] Bàn phím trong Cài đặt"
@@ -448,10 +442,5 @@ class MainActivity : AppCompatActivity() {
         if (requestCode == REQUEST_RECORD_AUDIO) {
             updateStatus()
         }
-    }
-
-    private fun getNavigationBarHeightFallback(): Int {
-        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        return if (resId > 0) resources.getDimensionPixelSize(resId) else (48 * resources.displayMetrics.density).toInt()
     }
 }

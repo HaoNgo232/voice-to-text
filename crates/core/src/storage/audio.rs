@@ -88,9 +88,9 @@ impl AudioBufferStorage {
             let path = entry.path();
 
             if path.is_file() {
-                let is_audio = path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("flac")
-                });
+                let is_audio = path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"));
 
                 if is_audio {
                     let metadata = entry.metadata()?;
@@ -111,7 +111,7 @@ impl AudioBufferStorage {
         Ok(stats)
     }
 
-    /// Lists all `.wav` and `.flac` audio buffer files currently residing in the audio buffer directory.
+    /// Lists all `.wav` audio buffer files currently residing in the audio buffer directory.
     pub fn list_audio_files(&self) -> Result<Vec<PathBuf>, StorageError> {
         let mut files = Vec::new();
         if !self.audio_dir.exists() {
@@ -122,9 +122,9 @@ impl AudioBufferStorage {
             let entry = entry?;
             let path = entry.path();
             if path.is_file()
-                && path.extension().is_some_and(|e| {
-                    e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("flac")
-                })
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
             {
                 files.push(path);
             }
@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn test_latest_cached_audio_and_flac_support() {
+    fn test_latest_cached_audio() {
         let dir = tempdir().expect("tempdir");
         let storage = AudioBufferStorage::new(dir.path()).expect("new storage");
 
@@ -258,21 +258,8 @@ mod tests {
         assert_eq!(latest_id, session_id_1);
         assert_eq!(latest_path, wav_path);
 
-        // Create a flac buffer file with a later filename
-        let flac_path = storage
-            .audio_dir()
-            .join("20991231T235959Z_custom-flac-session.flac");
-        std::fs::write(&flac_path, b"dummy flac content").expect("write flac");
-
         let files = storage.list_audio_files().unwrap();
-        assert_eq!(files.len(), 2);
-        assert!(files.contains(&flac_path));
-
-        let (latest_id_2, latest_path_2) = storage
-            .latest_cached_audio()
-            .unwrap()
-            .expect("must find latest flac");
-        assert_eq!(latest_id_2, "custom-flac-session");
-        assert_eq!(latest_path_2, flac_path);
+        assert_eq!(files.len(), 1);
+        assert!(files.contains(&wav_path));
     }
 }

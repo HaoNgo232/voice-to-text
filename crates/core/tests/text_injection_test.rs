@@ -9,8 +9,7 @@ use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::error::{DictationError, InjectionError};
 use voice_to_text_core::injector::desktop::mock::{MockClipboardBackend, MockKeyboardSimulator};
 use voice_to_text_core::injector::{
-    AndroidAccessibilityInjector, AndroidInjectionStrategy, ClipboardContent,
-    DesktopClipboardInjector, InMemoryRecordingInjector, MockAccessibilityBridge, PasteShortcut,
+    ClipboardContent, DesktopClipboardInjector, InMemoryRecordingInjector, PasteShortcut,
     TextInjector,
 };
 use voice_to_text_core::recognizer::FakeSpeechRecognizer;
@@ -53,7 +52,7 @@ async fn test_vietnamese_text_injection_with_in_memory_injector() {
         create_hermetic_test_engine(complex_vietnamese, injector.clone());
 
     // 1. Record and transcribe
-    engine.start_recording().expect("Start recording");
+    engine.start_session().expect("Start session");
     let transcript = engine
         .stop_and_transcribe()
         .await
@@ -187,7 +186,7 @@ async fn test_injection_failure_preserves_audio_buffer_in_dictation_engine() {
 
     let (mut engine, _temp_cache) = create_hermetic_test_engine(canned_text, injector.clone());
 
-    engine.start_recording().expect("Start recording");
+    engine.start_session().expect("Start session");
     let result = engine.stop_and_transcribe().await;
 
     // DictationEngine returns DictationError::Injection
@@ -213,67 +212,4 @@ async fn test_injection_failure_preserves_audio_buffer_in_dictation_engine() {
         injector.last_injected().as_deref(),
         Some("Nội dung thử nghiệm")
     );
-}
-
-#[tokio::test]
-async fn test_android_accessibility_injection_with_dictation_engine() {
-    let bridge = Arc::new(MockAccessibilityBridge::new());
-    let android_injector = Arc::new(AndroidAccessibilityInjector::with_strategy(
-        bridge.clone(),
-        AndroidInjectionStrategy::SetText,
-    ));
-
-    let vietnamese_speech =
-        "Hệ thống nhận diện giọng nói tự động chèn vào trường nhập liệu Android";
-    let (mut engine, _temp_cache) =
-        create_hermetic_test_engine(vietnamese_speech, android_injector.clone());
-
-    // Record and finalize dictation session
-    engine.start_recording().expect("Start recording");
-    let transcript = engine
-        .stop_and_transcribe()
-        .await
-        .expect("Stop and transcribe");
-
-    assert_eq!(transcript, vietnamese_speech);
-
-    // Verify bridge performed ACTION_SET_TEXT on focused node with exact Vietnamese text
-    let records = bridge.records();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].text, vietnamese_speech);
-    assert_eq!(records[0].strategy_used, AndroidInjectionStrategy::SetText);
-    assert_eq!(records[0].target.class_name, "android.widget.EditText");
-}
-
-#[tokio::test]
-async fn test_android_ime_injection_with_dictation_engine() {
-    use voice_to_text_core::injector::{AndroidImeInjector, MockInputConnectionBridge};
-
-    let bridge = Arc::new(MockInputConnectionBridge::new());
-    let ime_injector = Arc::new(AndroidImeInjector::new(bridge.clone()));
-
-    let vietnamese_speech = "Bàn phím nhập liệu giọng nói trực tiếp qua InputConnection";
-    let (mut engine, _temp_cache) =
-        create_hermetic_test_engine(vietnamese_speech, ime_injector.clone());
-
-    // Record and finalize dictation session
-    engine.start_recording().expect("Start recording");
-    let transcript = engine
-        .stop_and_transcribe()
-        .await
-        .expect("Stop and transcribe");
-
-    assert_eq!(transcript, vietnamese_speech);
-
-    // Verify bridge committed text directly via commitText
-    let committed = bridge.committed();
-    assert_eq!(committed.len(), 1);
-    assert_eq!(committed[0].0, vietnamese_speech);
-    assert_eq!(committed[0].1, 1);
-    assert_eq!(bridge.last_committed().as_deref(), Some(vietnamese_speech));
-
-    // Also verify retry_last triggers commitText as well
-    let retried = engine.retry_last().await.expect("Retry last");
-    assert_eq!(retried, vietnamese_speech);
-    assert_eq!(bridge.committed().len(), 2);
 }

@@ -9,12 +9,6 @@ pub use activation::{
     ActivationAction, ActivationMode, ActivationState, ActivationStateMachine, ShortcutEvent,
     DEFAULT_TAP_THRESHOLD,
 };
-pub use commands::{
-    cancel_dictation, delete_history_item, get_activation_mode, get_api_key, get_audio_data,
-    get_cache_stats, get_hotkey, get_transcription_history, hide_indicator_window,
-    hide_main_window, purge_cache, retry_last_dictation, save_api_key, set_activation_mode,
-    set_hotkey, stop_dictation, test_groq_connection,
-};
 pub use service::{
     CacheStatsDto, ConnectionTestResult, DesktopService, DictationState, HistoryItemDto,
     PurgeStatsDto,
@@ -33,9 +27,9 @@ use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::injector::DesktopClipboardInjector;
 use voice_to_text_core::recognizer::{GroqConfig, GroqWhisperAdapter};
 
-pub fn build_production_engine() -> Result<DictationEngine, Box<dyn std::error::Error>> {
-    let settings_store = SettingsStore::default_store();
-
+pub fn build_production_engine(
+    settings_store: &SettingsStore,
+) -> Result<DictationEngine, Box<dyn std::error::Error>> {
     let audio_source = Box::new(CpalAudioSource::new());
     let api_key = settings_store
         .get()
@@ -94,7 +88,8 @@ pub fn run() {
 
     let settings_store = SettingsStore::default_store();
 
-    let engine = build_production_engine().expect("Failed to initialize dictation engine");
+    let engine =
+        build_production_engine(&settings_store).expect("Failed to initialize dictation engine");
     let service = Arc::new(DesktopService::with_settings_store(
         Arc::new(Mutex::new(engine)),
         settings_store,
@@ -117,23 +112,23 @@ pub fn run() {
     tauri::Builder::default()
         .manage(service.clone())
         .invoke_handler(tauri::generate_handler![
-            get_api_key,
-            save_api_key,
-            test_groq_connection,
-            get_hotkey,
-            set_hotkey,
-            get_activation_mode,
-            set_activation_mode,
-            get_cache_stats,
-            purge_cache,
-            get_transcription_history,
-            get_audio_data,
-            delete_history_item,
-            hide_main_window,
-            hide_indicator_window,
-            cancel_dictation,
-            stop_dictation,
-            retry_last_dictation,
+            commands::get_api_key,
+            commands::save_api_key,
+            commands::test_groq_connection,
+            commands::get_hotkey,
+            commands::set_hotkey,
+            commands::get_activation_mode,
+            commands::set_activation_mode,
+            commands::get_cache_stats,
+            commands::purge_cache,
+            commands::get_transcription_history,
+            commands::get_audio_data,
+            commands::delete_history_item,
+            commands::hide_main_window,
+            commands::hide_indicator_window,
+            commands::cancel_dictation,
+            commands::stop_dictation,
+            commands::retry_last_dictation,
         ])
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,

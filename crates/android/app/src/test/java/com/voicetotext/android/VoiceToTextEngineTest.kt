@@ -11,8 +11,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Hermetic unit tests asserting Android VoiceToTextEngine state machine,
- * audio feeding, retry loop, and delegate bridge interaction.
+ * Hermetic unit tests asserting Android VoiceToTextEngine audio feeding,
+ * retry loop, and delegate bridge interaction.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class VoiceToTextEngineTest {
@@ -99,7 +99,6 @@ class VoiceToTextEngineTest {
         val result = engine.initialize("test_key", tempDir)
         assertTrue(result.isSuccess)
         assertTrue(mockBridge.initialized)
-        assertEquals(EngineState.Idle, engine.state.value)
     }
 
     @Test
@@ -109,7 +108,6 @@ class VoiceToTextEngineTest {
         val startResult = engine.startListening()
         assertTrue(startResult.isSuccess)
         assertTrue(engine.isListening())
-        assertEquals(EngineState.Listening, engine.state.value)
 
         // Feed audio samples
         val chunk = byteArrayOf(0, 1, 2, 3)
@@ -127,7 +125,6 @@ class VoiceToTextEngineTest {
         assertTrue(transcribeResult.isSuccess)
         assertEquals("Xin chào Việt Nam!", transcribeResult.getOrNull())
         assertFalse(engine.isListening())
-        assertTrue(engine.state.value is EngineState.Success)
     }
 
     @Test
@@ -140,15 +137,11 @@ class VoiceToTextEngineTest {
         val transcribeResult = engine.stopAndTranscribe()
         assertTrue(transcribeResult.isFailure)
 
-        val errorState = engine.state.value as EngineState.Error
-        assertTrue(errorState.canRetry)
-
         // Retry without re-speaking (now cloud succeeds)
         mockBridge.shouldFailTranscribe = false
         val retryResult = engine.retryLast()
         assertTrue(retryResult.isSuccess)
         assertEquals("Xin chào Việt Nam!", retryResult.getOrNull())
-        assertTrue(engine.state.value is EngineState.Success)
     }
 
     @Test
@@ -170,17 +163,15 @@ class VoiceToTextEngineTest {
     }
 
     @Test
-    fun testCancelListeningResetsStateToIdle() = runTest(testDispatcher) {
+    fun testCancelListeningResetsListeningState() = runTest(testDispatcher) {
         engine.initialize("test_key", tempDir)
         val startResult = engine.startListening()
         assertTrue(startResult.isSuccess)
         assertTrue(engine.isListening())
-        assertEquals(EngineState.Listening, engine.state.value)
 
         val cancelResult = engine.cancelListening()
         assertTrue(cancelResult.isSuccess)
         assertFalse(engine.isListening())
-        assertEquals(EngineState.Idle, engine.state.value)
     }
 
     @Test

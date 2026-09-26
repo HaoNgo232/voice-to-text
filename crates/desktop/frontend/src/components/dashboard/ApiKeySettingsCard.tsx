@@ -108,10 +108,9 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
         )}
       </div>
 
-      {!isEditing ? (
-        /* View Mode */
-        <div className="flex flex-col gap-3.5">
-          <div className="input-wrapper">
+      <div className="flex flex-col gap-3.5">
+        <div className="input-wrapper">
+          {!isEditing ? (
             <div
               className="text-input flex items-center justify-between cursor-pointer"
               onClick={() => setShowPassword(!showPassword)}
@@ -122,57 +121,8 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
               >
                 {showPassword ? apiKey : maskKey(apiKey)}
               </span>
-              <button
-                type="button"
-                className="input-btn-right"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowPassword(!showPassword);
-                }}
-                title={showPassword ? 'Ẩn khóa API' : 'Hiện khóa API'}
-              >
-                {showPassword ? (
-                  <EyeNoneIcon width={14} height={14} />
-                ) : (
-                  <EyeOpenIcon width={14} height={14} />
-                )}
-              </button>
             </div>
-          </div>
-
-          <div className="flex gap-2 items-center flex-wrap">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setEditValue(apiKey);
-                setIsEditing(true);
-                setSaveStatus(null);
-              }}
-            >
-              <Pencil1Icon width={12} height={12} />
-              <span>Chỉnh sửa</span>
-            </button>
-
-            {apiKey && (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => handleTest()}
-                disabled={isTesting}
-              >
-                {isTesting ? (
-                  <UpdateIcon width={12} height={12} className="spinner-icon" />
-                ) : null}
-                <span>{isTesting ? 'Đang kiểm tra...' : 'Kiểm tra kết nối'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        /* Edit Mode */
-        <div className="flex flex-col gap-3.5">
-          <div className="input-wrapper">
+          ) : (
             <input
               type={showPassword ? 'text' : 'password'}
               className="text-input"
@@ -183,72 +133,109 @@ export const ApiKeySettingsCard: React.FC<ApiKeySettingsCardProps> = ({
               autoComplete="off"
               autoFocus
             />
-            <button
-              type="button"
-              className="input-btn-right"
-              onClick={() => setShowPassword(!showPassword)}
-              title={showPassword ? 'Ẩn khóa API' : 'Hiện khóa API'}
-            >
-              {showPassword ? (
-                <EyeNoneIcon width={14} height={14} />
-              ) : (
-                <EyeOpenIcon width={14} height={14} />
-              )}
-            </button>
-          </div>
+          )}
 
-          <div className="flex gap-2 items-center flex-wrap">
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={handleSave}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <UpdateIcon width={12} height={12} className="spinner-icon" />
-              ) : (
-                <CheckIcon width={12} height={12} />
-              )}
-              <span>{isSaving ? 'Đang lưu...' : 'Lưu khóa'}</span>
-            </button>
+          <button
+            type="button"
+            className="input-btn-right"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowPassword(!showPassword);
+            }}
+            title={showPassword ? 'Ẩn khóa API' : 'Hiện khóa API'}
+          >
+            {showPassword ? (
+              <EyeNoneIcon width={14} height={14} />
+            ) : (
+              <EyeOpenIcon width={14} height={14} />
+            )}
+          </button>
+        </div>
 
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleCancel}
-              disabled={isSaving}
-            >
-              <Cross2Icon width={12} height={12} />
-              <span>Hủy</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => handleTest(editValue.trim())}
-              disabled={isTesting}
-            >
-              {isTesting ? (
-                <UpdateIcon width={12} height={12} className="spinner-icon" />
-              ) : null}
-              <span>{isTesting ? 'Đang kiểm tra...' : 'Kiểm tra kết nối'}</span>
-            </button>
-
-            {saveStatus && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  color: saveStatus.startsWith('Lỗi')
-                    ? 'var(--pastel-red-text)'
-                    : 'var(--pastel-green-text)',
+        <div className="flex gap-2 items-center flex-wrap">
+          {!isEditing ? (
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setEditValue(apiKey);
+                  setIsEditing(true);
+                  setSaveStatus(null);
                 }}
               >
-                {saveStatus}
-              </span>
-            )}
-          </div>
+                <Pencil1Icon width={12} height={12} />
+                <span>Chỉnh sửa</span>
+              </button>
+
+              {apiKey && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => handleTest()}
+                  disabled={isTesting}
+                >
+                  {isTesting ? (
+                    <UpdateIcon width={12} height={12} className="spinner-icon" />
+                  ) : null}
+                  <span>{isTesting ? 'Đang kiểm tra...' : 'Kiểm tra kết nối'}</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleSave}
+                disabled={isSaving}
+              >
+                {isSaving ? (
+                  <UpdateIcon width={12} height={12} className="spinner-icon" />
+                ) : (
+                  <CheckIcon width={12} height={12} />
+                )}
+                <span>{isSaving ? 'Đang lưu...' : 'Lưu khóa'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleCancel}
+                disabled={isSaving}
+              >
+                <Cross2Icon width={12} height={12} />
+                <span>Hủy</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => handleTest(editValue.trim())}
+                disabled={isTesting}
+              >
+                {isTesting ? (
+                  <UpdateIcon width={12} height={12} className="spinner-icon" />
+                ) : null}
+                <span>{isTesting ? 'Đang kiểm tra...' : 'Kiểm tra kết nối'}</span>
+              </button>
+
+              {saveStatus && (
+                <span
+                  style={{
+                    fontSize: '11px',
+                    color: saveStatus.startsWith('Lỗi')
+                      ? 'var(--pastel-red-text)'
+                      : 'var(--pastel-green-text)',
+                  }}
+                >
+                  {saveStatus}
+                </span>
+              )}
+            </>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 };

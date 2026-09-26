@@ -5,7 +5,6 @@ import { HotkeySettingsCard } from './HotkeySettingsCard';
 import { ActivationModeCard } from './ActivationModeCard';
 import { CacheCard } from './CacheCard';
 import { TranscriptionHistoryList } from './TranscriptionHistoryList';
-import { MobileSettingsView } from '../mobile/MobileSettingsView';
 import { GearIcon } from '../icons';
 import { safeInvoke, safeListen } from '../../utils/ipc';
 import type {
@@ -20,7 +19,6 @@ export const DashboardApp: React.FC = () => {
   const [activationMode, setActivationMode] = useState<ActivationMode>('auto_hybrid');
   const [cacheStats, setCacheStats] = useState<CacheStatsDto | null>(null);
   const [historyItems, setHistoryItems] = useState<HistoryItemDto[]>([]);
-  const [showMobilePreview, setShowMobilePreview] = useState<boolean>(false);
 
   const loadAllData = useCallback(async () => {
     try {
@@ -80,25 +78,9 @@ export const DashboardApp: React.FC = () => {
       <Header
         statusText={apiKey ? 'Clipboard Paste Injection' : 'Chưa nhập API Key'}
         isOnline={!!apiKey}
-        onToggleMobileView={() => setShowMobilePreview((prev) => !prev)}
-        isMobileViewActive={showMobilePreview}
       />
 
-      {showMobilePreview ? (
-        <div className="flex-1 overflow-y-auto flex items-center justify-center p-4 sm:p-6 bg-[var(--bg-canvas)]">
-          <div
-            className="w-full max-w-[380px] h-[680px] max-h-[90vh] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[20px] shadow-lg overflow-hidden flex flex-col"
-            data-testid="mobile-phone-preview"
-          >
-            <MobileSettingsView
-              onBack={() => setShowMobilePreview(false)}
-              initialHistory={historyItems}
-              initialCacheStats={cacheStats}
-            />
-          </div>
-        </div>
-      ) : (
-        <main className="desktop-workspace w-full max-w-[1440px] mx-auto flex-1 min-h-0 pt-6 sm:pt-7 lg:pt-8 px-5 sm:px-6 lg:px-8 pb-6 sm:pb-7 lg:pb-8 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-5 sm:gap-6 overflow-y-auto lg:overflow-hidden items-start">
+      <main className="desktop-workspace w-full max-w-[1440px] mx-auto flex-1 min-h-0 pt-6 sm:pt-7 lg:pt-8 px-5 sm:px-6 lg:px-8 pb-6 sm:pb-7 lg:pb-8 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-5 sm:gap-6 overflow-y-auto lg:overflow-hidden items-start">
         {/* Left Column: Settings Panel */}
         <section className="window-card flex flex-col h-auto self-start" aria-label="Cấu hình Dictation">
           <div className="window-header flex items-center justify-between px-5 py-3.5 bg-[var(--bg-surface-elevated)] border-b border-[var(--border-subtle)] min-h-[46px]">
@@ -137,7 +119,6 @@ export const DashboardApp: React.FC = () => {
           onItemDeleted={refreshHistoryAndCache}
         />
       </main>
-      )}
     </div>
   );
 };

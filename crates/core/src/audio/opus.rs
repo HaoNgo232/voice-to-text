@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn test_to_opus_bytes_compresses_much_better_than_wav_and_flac() {
+    fn test_to_opus_bytes_compresses_much_better_than_wav() {
         // 5 seconds of audio at 16kHz (80,000 samples)
         let samples: Vec<i16> = (0..80_000)
             .map(|i| ((i as f32 * 0.08).sin() * 12_000.0) as i16)
@@ -146,16 +146,9 @@ mod tests {
         let buf = AudioBuffer::new(16_000, 1, samples);
 
         let wav = buf.to_wav_bytes().expect("wav");
-        let flac = buf.to_flac_bytes().expect("flac");
         let opus = buf.to_opus_bytes().expect("opus");
 
         // Opus (24kbps = 3KB/s) for 5s is ~16KB vs WAV 160KB (>9x smaller)
-        assert!(
-            opus.len() < flac.len(),
-            "Opus ({} bytes) must be smaller than FLAC ({} bytes)",
-            opus.len(),
-            flac.len()
-        );
         assert!(
             opus.len() < wav.len() / 5,
             "Opus ({} bytes) must be at least 5x smaller than WAV ({} bytes)",
@@ -172,16 +165,9 @@ mod tests {
             .join("sample_16k_mono.wav");
         let buf = AudioBuffer::from_wav_file(&fixture_path).expect("load fixture");
         let wav = buf.to_wav_bytes().expect("wav");
-        let flac = buf.to_flac_bytes().expect("flac");
         let opus = buf.to_opus_bytes().expect("opus");
 
         assert_eq!(&opus[..4], b"OggS");
-        assert!(
-            opus.len() < flac.len() * 3 / 4,
-            "On real speech, Opus ({} bytes) must be significantly smaller than FLAC ({} bytes)",
-            opus.len(),
-            flac.len()
-        );
         assert!(
             opus.len() < wav.len() / 5,
             "On real speech, Opus ({} bytes) must be at least 5x smaller than WAV ({} bytes)",

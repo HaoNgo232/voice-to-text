@@ -18,14 +18,10 @@ export const IndicatorApp: React.FC = () => {
 
   // Clear timers helper
   const clearAllTimers = useCallback(() => {
-    if (autoHideTimerRef.current) {
-      clearTimeout(autoHideTimerRef.current);
-      autoHideTimerRef.current = null;
-    }
-    if (sessionTimerRef.current) {
-      clearInterval(sessionTimerRef.current);
-      sessionTimerRef.current = null;
-    }
+    if (autoHideTimerRef.current) clearTimeout(autoHideTimerRef.current);
+    if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
+    autoHideTimerRef.current = null;
+    sessionTimerRef.current = null;
   }, []);
 
   const handleStateChange = useCallback(
@@ -89,18 +85,10 @@ export const IndicatorApp: React.FC = () => {
       .catch(() => {});
 
     let unlistenStateChanged: (() => void) | undefined;
-    let unlistenDictationEvent: (() => void) | undefined;
 
     const setupListeners = async () => {
       unlistenStateChanged = await safeListen<DictationEventPayload>(
         'dictation-state-changed',
-        (event) => {
-          handleStateChange(event.payload);
-        }
-      );
-
-      unlistenDictationEvent = await safeListen<DictationEventPayload>(
-        'dictation_event',
         (event) => {
           handleStateChange(event.payload);
         }
@@ -116,7 +104,6 @@ export const IndicatorApp: React.FC = () => {
     return () => {
       clearAllTimers();
       unlistenStateChanged?.();
-      unlistenDictationEvent?.();
     };
   }, [handleStateChange, clearAllTimers]);
 

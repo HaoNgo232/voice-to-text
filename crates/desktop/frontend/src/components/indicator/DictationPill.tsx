@@ -9,6 +9,7 @@ import {
 } from '../icons';
 import { HotkeyBadges } from '../common/HotkeyBadges';
 import { Waveform } from './Waveform';
+import { formatTimer } from '../../utils/format';
 import type { DictationStateName } from '../../types';
 
 export interface DictationPillProps {
@@ -36,12 +37,6 @@ export const DictationPill: React.FC<DictationPillProps> = ({
   onDragStart,
   onClick,
 }) => {
-  const formatTimer = (totalSeconds: number): string => {
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  };
-
   let stateClass = 'state-idle';
   let title = 'Sẵn sàng';
   let icon: React.ReactNode = <MicIcon width={14} height={14} />;

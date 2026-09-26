@@ -6,7 +6,6 @@ use tempfile::tempdir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use claxon::FlacReader;
 use voice_to_text_core::audio::{AudioBuffer, DynamicAudioSource, WavFileAudioSource};
 use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::error::RecognizerError;
@@ -112,23 +111,18 @@ async fn spawn_mock_groq_server(
     (endpoint, handle)
 }
 
-/// Extracts raw bytes of a file part named `audio.ogg`, `audio.flac`, or `audio.wav` from raw multipart HTTP body.
+/// Extracts raw bytes of a file part named `audio.ogg` or `audio.wav` from raw multipart HTTP body.
 fn extract_multipart_file_bytes(raw_http: &[u8]) -> Option<Vec<u8>> {
     let header_end = raw_http.windows(4).position(|w| w == b"\r\n\r\n")?;
     let body = &raw_http[header_end + 4..];
 
     // Find the file part header
     let ogg_header_marker = b"filename=\"audio.ogg\"";
-    let flac_header_marker = b"filename=\"audio.flac\"";
     let wav_header_marker = b"filename=\"audio.wav\"";
 
     let part_idx = body
         .windows(ogg_header_marker.len())
         .position(|w| w == ogg_header_marker)
-        .or_else(|| {
-            body.windows(flac_header_marker.len())
-                .position(|w| w == flac_header_marker)
-        })
         .or_else(|| {
             body.windows(wav_header_marker.len())
                 .position(|w| w == wav_header_marker)
@@ -178,11 +172,11 @@ async fn test_whole_turn_e2e_pipeline_with_real_audio_fixture() {
         dynamic_source.push_samples(chunk);
     }
 
-    // 3. Stop session via trigger_release (guaranteed final drain and transcribe)
+    // 3. Stop session (guaranteed final drain and transcribe)
     let transcript = engine
-        .trigger_release()
+        .stop_and_transcribe()
         .await
-        .expect("trigger release transcribe");
+        .expect("stop and transcribe");
 
     // 4. Validate transcript and engine state
     assert_eq!(transcript, expected_transcript);
@@ -254,9 +248,9 @@ async fn test_whole_turn_guaranteed_zero_trailing_truncation() {
 
     // Stop and transcribe (drains the queue)
     let transcript = engine
-        .trigger_release()
+        .stop_and_transcribe()
         .await
-        .expect("trigger release transcribe");
+        .expect("stop and transcribe");
     assert_eq!(transcript, expected_transcript);
 
     // Total expected samples: speech_buf + trailing_samples
@@ -292,98 +286,6 @@ async fn test_whole_turn_guaranteed_zero_trailing_truncation() {
     );
 }
 
-#[test]
-fn test_whole_turn_flac_compression_ratio_and_bit_for_bit_fidelity() {
-    let speech_buf = load_speech_fixture();
-
-    // 1. Encode to WAV and FLAC
-    let wav_bytes = speech_buf.to_wav_bytes().expect("encode WAV");
-    let flac_bytes = speech_buf.to_flac_bytes().expect("encode FLAC");
-
-    // 2. Assert FLAC header magic
-    assert!(
-        flac_bytes.len() > 4,
-        "FLAC bytes must be non-empty and have header"
-    );
-    assert_eq!(
-        &flac_bytes[..4],
-        b"fLaC",
-        "FLAC file must start with magic header fLaC"
-    );
-
-    // 3. Assert compression ratio: achieves 40% - 60%+ reduction over uncompressed WAV
-    let wav_len = wav_bytes.len() as f64;
-    let flac_len = flac_bytes.len() as f64;
-    let reduction = (wav_len - flac_len) / wav_len;
-
-    assert!(
-        reduction >= 0.40,
-        "Expected at least 40% FLAC compression reduction, got {:.2}% (WAV: {} bytes, FLAC: {} bytes)",
-        reduction * 100.0,
-        wav_len,
-        flac_len
-    );
-
-    // 4. Assert bit-for-bit lossless fidelity on decode (no acoustic distortion, no clipping)
-    let cursor = Cursor::new(&flac_bytes);
-    let mut reader = FlacReader::new(cursor).expect("FlacReader parse FLAC");
-    assert_eq!(reader.streaminfo().sample_rate, 16000);
-    assert_eq!(reader.streaminfo().channels, 1);
-    assert_eq!(reader.streaminfo().bits_per_sample, 16);
-
-    let decoded_samples: Vec<i16> = reader
-        .samples()
-        .map(|s| s.expect("valid FLAC sample") as i16)
-        .collect();
-
-    assert_eq!(
-        decoded_samples.len(),
-        speech_buf.samples.len(),
-        "Decoded sample count must match exactly"
-    );
-    assert_eq!(
-        decoded_samples, speech_buf.samples,
-        "Decoded FLAC audio must be bit-for-bit identical with no clipping or distortion"
-    );
-
-    // 5. Test extended 30-second speech turn per spec §Solution.2
-    const TARGET_30S_SAMPLES: usize = 30 * 16000;
-    let samples_30s: Vec<i16> = speech_buf
-        .samples
-        .iter()
-        .cloned()
-        .cycle()
-        .take(TARGET_30S_SAMPLES)
-        .collect();
-    let buf_30s = AudioBuffer::new(16000, 1, samples_30s);
-    assert_eq!(buf_30s.duration_seconds(), 30.0);
-
-    let wav_30s = buf_30s.to_wav_bytes().expect("WAV encode 30s");
-    let flac_30s = buf_30s.to_flac_bytes().expect("FLAC encode 30s");
-
-    let reduction_30s = (wav_30s.len() as f64 - flac_30s.len() as f64) / wav_30s.len() as f64;
-    assert!(
-        reduction_30s >= 0.50,
-        "30-second speech must achieve >= 50% compression reduction, got {:.2}%",
-        reduction_30s * 100.0
-    );
-
-    let flac_kb = flac_30s.len() / 1024;
-    assert!(
-        (150..=250).contains(&flac_kb),
-        "30-second speech FLAC payload must fit within 150-250 KB target per spec, got {flac_kb} KB"
-    );
-
-    // Decode 30s audio and verify bit-for-bit equality
-    let cursor_30s = Cursor::new(&flac_30s);
-    let mut reader_30s = FlacReader::new(cursor_30s).expect("FlacReader parse 30s FLAC");
-    let decoded_30s: Vec<i16> = reader_30s
-        .samples()
-        .map(|s| s.expect("sample") as i16)
-        .collect();
-    assert_eq!(decoded_30s, buf_30s.samples);
-}
-
 #[tokio::test]
 async fn test_whole_turn_zero_respeaking_resilience_and_disk_recovery() {
     let temp_cache = tempdir().expect("create hermetic tempdir");
@@ -408,7 +310,7 @@ async fn test_whole_turn_zero_respeaking_resilience_and_disk_recovery() {
     dynamic_source.push_samples(&speech_buf.samples);
 
     // 2. Stop and transcribe fails due to network outage
-    let fail_result = engine.trigger_release().await;
+    let fail_result = engine.stop_and_transcribe().await;
     assert!(
         fail_result.is_err(),
         "Expected transcription failure on 504 Gateway Timeout"
@@ -517,11 +419,11 @@ async fn test_whole_turn_hermetic_groq_http_mock_server_ogg_opus_upload() {
     engine.start_session().expect("start session");
     dynamic_source.push_samples(&speech_buf.samples);
 
-    // 4. Trigger release: flushes, compresses to Ogg Opus RFC 7845, and sends HTTP multipart upload
+    // 4. Stop and transcribe: flushes, compresses to Ogg Opus RFC 7845, and sends HTTP multipart upload
     let transcript = engine
-        .trigger_release()
+        .stop_and_transcribe()
         .await
-        .expect("trigger release with mock server");
+        .expect("stop and transcribe with mock server");
 
     assert_eq!(transcript, expected_transcript);
     assert_eq!(injector.count(), 1);
@@ -664,9 +566,9 @@ async fn test_whole_turn_verification_suite_latency_benchmark() {
 
     // 3. Stop, drain, write to disk, and transcribe
     let transcript = engine
-        .trigger_release()
+        .stop_and_transcribe()
         .await
-        .expect("trigger release transcribe");
+        .expect("stop and transcribe");
 
     let elapsed = t_start.elapsed();
 
@@ -696,7 +598,7 @@ async fn test_whole_turn_pipeline_with_wav_file_audio_source() {
             .with_injector(injector.clone());
 
     engine.start_session().expect("start session");
-    let transcript = engine.trigger_release().await.expect("transcribe");
+    let transcript = engine.stop_and_transcribe().await.expect("transcribe");
     assert_eq!(transcript, canned);
     assert_eq!(injector.last_injected().as_deref(), Some(canned));
 }

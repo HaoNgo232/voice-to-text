@@ -54,7 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     io::stdin().read_line(&mut input)?;
 
     println!(">>> Recording... Speak into your microphone in Vietnamese or English. Press [ENTER] to STOP.");
-    engine.start_recording()?;
+    engine.start_session()?;
 
     input.clear();
     io::stdin().read_line(&mut input)?;

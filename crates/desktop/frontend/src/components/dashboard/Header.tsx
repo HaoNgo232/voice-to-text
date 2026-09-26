@@ -4,15 +4,11 @@ import { MicIcon } from '../icons';
 interface HeaderProps {
   statusText?: string;
   isOnline?: boolean;
-  onToggleMobileView?: () => void;
-  isMobileViewActive?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   statusText = 'Clipboard Paste Injection',
   isOnline = true,
-  onToggleMobileView,
-  isMobileViewActive = false,
 }) => {
   return (
     <header className="desktop-system-bar h-10 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between px-5 text-xs text-[var(--text-secondary)] select-none">
@@ -23,17 +19,6 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="sys-info flex items-center gap-3">
-        {onToggleMobileView && (
-          <button
-            type="button"
-            onClick={onToggleMobileView}
-            className="text-[11px] px-2.5 py-1 rounded bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[#D5D5D3] transition-colors cursor-pointer"
-            data-testid="btn-toggle-mobile-view"
-            title="Xem màn hình cài đặt Android"
-          >
-            {isMobileViewActive ? '← Quay lại Desktop' : 'Android Settings'}
-          </button>
-        )}
         <span className="font-mono text-[11px] text-[var(--text-secondary)] hidden sm:inline">
           whisper-large-v3-turbo (Groq Cloud)
         </span>

@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn test_storage_manager_load_audio_wav_and_flac() {
+    fn test_storage_manager_load_audio_wav() {
         let dir = tempdir().expect("tempdir");
         let manager = StorageManager::new(dir.path()).expect("new manager");
 
@@ -207,17 +207,8 @@ mod tests {
         let wav_path = dir.path().join("session_test.wav");
         expected_buffer.save_wav_file(&wav_path).expect("save wav");
 
-        let flac_path = dir.path().join("session_test.flac");
-        expected_buffer
-            .save_flac_file(&flac_path)
-            .expect("save flac");
-
         // Load WAV via StorageManager
         let loaded_wav = manager.load_audio(&wav_path).expect("load wav");
         assert_eq!(loaded_wav, expected_buffer);
-
-        // Load FLAC via StorageManager
-        let loaded_flac = manager.load_audio(&flac_path).expect("load flac");
-        assert_eq!(loaded_flac, expected_buffer);
     }
 }

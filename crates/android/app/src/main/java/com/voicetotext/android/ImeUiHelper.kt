@@ -51,12 +51,10 @@ object ImeUiHelper {
     const val COLOR_TEXT_MUTED = 0xFF787774.toInt()
 
     // Primary Buttons & Actions
-    const val COLOR_BUTTON_BG = 0xFF111111.toInt()
-    const val COLOR_BUTTON_TEXT = 0xFFFFFFFF.toInt()
+    const val COLOR_BUTTON_BG = COLOR_TEXT_PRIMARY
+    const val COLOR_BUTTON_TEXT = COLOR_SURFACE
 
-    // Mic Button & Active / Accent States
-    const val COLOR_MIC_IDLE_BG = 0xFF111111.toInt()
-    const val COLOR_MIC_IDLE_TEXT = 0xFFFFFFFF.toInt()
+    // Mic Active / Accent States
     const val COLOR_MIC_ACTIVE_BG = 0xFFFDEBEC.toInt()
     const val COLOR_MIC_ACTIVE_TEXT = 0xFF9F2F2D.toInt()
 

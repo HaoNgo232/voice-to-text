@@ -12,31 +12,12 @@ use crate::activation::{
 };
 use crate::settings::SettingsStore;
 
+use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// Base64 encoding helper (RFC 4648 standard)
 pub fn base64_encode(bytes: &[u8]) -> String {
-    const CHARSET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
-
-        out.push(CHARSET[(b0 >> 2) as usize] as char);
-        out.push(CHARSET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(CHARSET[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(CHARSET[(b2 & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    BASE64_STANDARD.encode(bytes)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,10 +87,7 @@ pub fn truncate_snippet(text: &str, max_len: usize) -> String {
 
 /// Extracts the audio duration in seconds from the engine's last audio buffer.
 pub fn extract_buffer_duration(engine: &DictationEngine) -> f32 {
-    engine
-        .last_audio()
-        .map(|b| b.duration_seconds())
-        .unwrap_or(0.0)
+    engine.last_audio().map_or(0.0, |b| b.duration_seconds())
 }
 
 /// Desktop background service coordinating the global hotkey state machine,
@@ -122,11 +100,6 @@ pub struct DesktopService {
 }
 
 impl DesktopService {
-    /// Creates a new `DesktopService` wrapping a `DictationEngine`.
-    pub fn new(engine: Arc<Mutex<DictationEngine>>) -> Self {
-        Self::with_settings_store(engine, SettingsStore::default_store())
-    }
-
     /// Creates a new `DesktopService` with an explicit settings store path.
     pub fn with_settings_path(
         engine: Arc<Mutex<DictationEngine>>,
@@ -142,24 +115,6 @@ impl DesktopService {
     ) -> Self {
         let mode = settings_store.get().activation_mode;
         let mut sm = ActivationStateMachine::default();
-        sm.set_mode(mode);
-        Self {
-            state_machine: Mutex::new(sm),
-            engine,
-            state_listeners: Mutex::new(Vec::new()),
-            settings_store: Mutex::new(settings_store),
-        }
-    }
-
-    /// Creates a new `DesktopService` with a custom tap threshold duration
-    /// for distinguishing between Push-to-Talk and Toggle activation modes.
-    pub fn with_tap_threshold(
-        engine: Arc<Mutex<DictationEngine>>,
-        tap_threshold: std::time::Duration,
-    ) -> Self {
-        let settings_store = SettingsStore::default_store();
-        let mode = settings_store.get().activation_mode;
-        let mut sm = ActivationStateMachine::new(tap_threshold);
         sm.set_mode(mode);
         Self {
             state_machine: Mutex::new(sm),
@@ -232,11 +187,6 @@ impl DesktopService {
                 Err(err)
             }
         }
-    }
-
-    /// Transitions the dictation session state back to Idle and emits `DictationState::Idle`.
-    pub async fn return_to_idle(&self) {
-        self.dismiss().await;
     }
 
     /// Returns a clone of the underlying DictationEngine handle.
@@ -498,11 +448,11 @@ impl DesktopService {
             .into_iter()
             .map(|r| {
                 let (has_audio, audio_size_bytes) = match &r.audio_file_path {
-                    Some(path) if path.exists() => {
-                        let size = std::fs::metadata(path).ok().map(|m| m.len());
-                        (true, size)
-                    }
-                    _ => (false, None),
+                    Some(path) => match std::fs::metadata(path) {
+                        Ok(meta) => (true, Some(meta.len())),
+                        Err(_) => (false, None),
+                    },
+                    None => (false, None),
                 };
                 HistoryItemDto {
                     id: r.id,
@@ -533,11 +483,13 @@ impl DesktopService {
             .as_ref()
             .ok_or_else(|| "Audio buffer đã bị xóa hoặc hết hạn".to_string())?;
 
-        if !audio_path.exists() {
-            return Err("Tệp audio buffer không còn tồn tại trên ổ đĩa".to_string());
-        }
-
-        let bytes = std::fs::read(audio_path).map_err(|e| format!("Lỗi đọc tệp audio: {e}"))?;
+        let bytes = std::fs::read(audio_path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "Tệp audio buffer không còn tồn tại trên ổ đĩa".to_string()
+            } else {
+                format!("Lỗi đọc tệp audio: {e}")
+            }
+        })?;
         let base64_str = base64_encode(&bytes);
         Ok(format!("data:audio/wav;base64,{base64_str}"))
     }
@@ -655,30 +607,6 @@ mod tests {
         // Assert text was injected
         assert_eq!(injector.count(), 1);
         assert_eq!(injector.last_injected().as_deref(), Some(text));
-    }
-
-    #[tokio::test]
-    async fn test_service_with_custom_tap_threshold() {
-        let temp_dir = tempdir().expect("tempdir");
-        let (base_service, _injector) =
-            create_test_service("Ngưỡng tap tùy chỉnh.", temp_dir.path());
-        let engine = base_service.engine();
-        let custom_service = DesktopService::with_tap_threshold(engine, Duration::from_millis(600));
-        let t0 = Instant::now();
-
-        // Quick release at 450ms is below custom 600ms threshold -> stays ToggleActive
-        custom_service
-            .handle_shortcut_event_at(ShortcutEvent::Pressed, t0)
-            .await
-            .expect("press");
-        custom_service
-            .handle_shortcut_event_at(ShortcutEvent::Released, t0 + Duration::from_millis(450))
-            .await
-            .expect("release");
-        assert_eq!(
-            custom_service.current_activation_state().await,
-            ActivationState::ToggleActive
-        );
     }
 
     #[tokio::test]
@@ -872,7 +800,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_service_dismiss_and_return_to_idle() {
+    async fn test_service_dismiss() {
         let temp_dir = tempdir().expect("tempdir");
         let (service, _) = create_test_service("Hủy phiên làm việc", temp_dir.path());
 
@@ -905,12 +833,6 @@ mod tests {
         assert_eq!(states.len(), 2);
         assert_eq!(states[0], DictationState::SessionActive);
         assert_eq!(states[1], DictationState::Idle);
-
-        // return_to_idle also emits Idle
-        service.return_to_idle().await;
-        let states2 = emitted_states.lock().unwrap().clone();
-        assert_eq!(states2.len(), 3);
-        assert_eq!(states2[2], DictationState::Idle);
     }
 
     #[tokio::test]

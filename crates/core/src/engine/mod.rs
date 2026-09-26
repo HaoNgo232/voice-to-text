@@ -104,11 +104,6 @@ impl DictationEngine {
         Ok(())
     }
 
-    /// Alias for start_session.
-    pub fn start_recording(&mut self) -> Result<(), DictationError> {
-        self.start_session()
-    }
-
     /// Stops audio capture and returns the captured AudioBuffer.
     pub fn stop_session(&mut self) -> Result<AudioBuffer, DictationError> {
         if !self.audio_source.is_recording() {
@@ -125,16 +120,6 @@ impl DictationEngine {
             let _ = self.audio_source.stop()?;
         }
         Ok(())
-    }
-
-    /// Primary trigger press action (Initiates recording or acts as toggle).
-    pub fn trigger_press(&mut self) -> Result<(), DictationError> {
-        self.start_session()
-    }
-
-    /// Primary trigger release action (Finalizes audio, saves buffer, transcribes, and records history).
-    pub async fn trigger_release(&mut self) -> Result<String, DictationError> {
-        self.stop_and_transcribe().await
     }
 
     /// Stops capturing audio, saves the audio buffer to disk, and immediately dispatches it to STT.
@@ -361,7 +346,7 @@ mod tests {
         assert!(engine.injector().is_some());
 
         // Transcribe flow triggers injection
-        engine.start_recording().expect("start");
+        engine.start_session().expect("start");
         let result = engine.stop_and_transcribe().await.expect("transcribe");
         assert_eq!(result, canned);
         assert_eq!(injector.count(), 1);
@@ -392,7 +377,7 @@ mod tests {
                 .expect("engine")
                 .with_injector(injector);
 
-        engine.start_recording().expect("start");
+        engine.start_session().expect("start");
         let result = engine.stop_and_transcribe().await;
         assert!(
             matches!(result, Err(DictationError::Injection(crate::error::InjectionError::SimulationError(e))) if e == "Injected fail")
@@ -418,7 +403,7 @@ mod tests {
                 .with_injector(injector.clone());
 
         // 1. Start dictation session (full turn capture)
-        engine.start_recording().expect("start recording");
+        engine.start_session().expect("start session");
         assert!(engine.is_recording());
 
         // 2. Stream chunk 1 (leading speech: 1000 samples)
@@ -481,7 +466,7 @@ mod tests {
         .expect("engine 1");
 
         // Start session and push audio samples
-        engine1.start_recording().expect("start");
+        engine1.start_session().expect("start");
         let samples: Vec<i16> = (100..=500).collect();
         source1.push_samples(&samples);
 

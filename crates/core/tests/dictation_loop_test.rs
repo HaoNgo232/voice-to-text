@@ -29,7 +29,7 @@ async fn test_dictation_loop_success_flow() {
     .expect("Failed to create DictationEngine");
 
     // Step 1: Start recording
-    engine.start_recording().expect("Failed to start recording");
+    engine.start_session().expect("Failed to start session");
     assert!(engine.is_recording());
 
     // Step 2: Stop and transcribe
@@ -75,7 +75,7 @@ async fn test_dictation_loop_network_error_preserves_audio_buffer() {
     )
     .expect("Failed to create DictationEngine");
 
-    engine.start_recording().expect("Start recording failed");
+    engine.start_session().expect("Start session failed");
     let result = engine.stop_and_transcribe().await;
 
     // Must return an error

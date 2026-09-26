@@ -143,9 +143,6 @@ class VoiceImeAudioAndInjectionTest {
         val resultFail = engine.stopAndTranscribe()
         assertTrue(resultFail.isFailure)
 
-        val errorState = engine.state.value as EngineState.Error
-        assertTrue(errorState.canRetry)
-
         // Retry without re-speaking (same buffer sent again, STT succeeds)
         mockBridge.shouldFailTranscribe = false
         val retryResult = engine.retryLast()
@@ -306,29 +303,22 @@ class VoiceImeAudioAndInjectionTest {
         val transcribeResult = engine.stopAndTranscribe()
         assertTrue(transcribeResult.isFailure)
 
-        val errorState = engine.state.value
-        assertTrue(errorState is EngineState.Error)
-        assertTrue((errorState as EngineState.Error).canRetry)
-
         // Step 2: Verify user can execute independent retry without re-speaking
         mockBridge.shouldFailTranscribe = false
         val retryResult = engine.retryLast()
         assertTrue(retryResult.isSuccess)
         assertEquals("Xin chào Việt Nam!", retryResult.getOrNull())
-        assertTrue(engine.state.value is EngineState.Success)
 
         // Step 3: Simulate failure again, but this time user chooses to tap Mic button to speak a new session
         mockBridge.shouldFailTranscribe = true
         engine.startListening()
         mockBridge.writeAudioChunk(byteArrayOf(4, 5, 6))
         engine.stopAndTranscribe()
-        assertTrue(engine.state.value is EngineState.Error)
 
         // Tap Mic button: engine starts a fresh session without being stuck in retry mode
         val startNewSession = engine.startListening()
         assertTrue(startNewSession.isSuccess)
         assertTrue(engine.isListening())
-        assertEquals(EngineState.Listening, engine.state.value)
 
         // Feed new audio chunk and transcribe successfully
         mockBridge.shouldFailTranscribe = false
@@ -419,11 +409,6 @@ class VoiceImeAudioAndInjectionTest {
         assertEquals(
             "Hôm nay tôi muốn gửi một tin nhắn hoàn chỉnh bằng giọng nói.",
             result.getOrNull()
-        )
-        assertTrue(engine.state.value is EngineState.Success)
-        assertEquals(
-            "Hôm nay tôi muốn gửi một tin nhắn hoàn chỉnh bằng giọng nói.",
-            (engine.state.value as EngineState.Success).transcript
         )
     }
 

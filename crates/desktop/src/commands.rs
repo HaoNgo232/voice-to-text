@@ -171,17 +171,11 @@ pub async fn hide_indicator_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Tauri IPC command to cancel active dictation session without transcribing and hide indicator.
+/// Tauri IPC command to cancel active dictation session without transcribing.
 #[tauri::command]
-pub async fn cancel_dictation(
-    app: AppHandle,
-    service: State<'_, Arc<DesktopService>>,
-) -> Result<(), String> {
+pub async fn cancel_dictation(service: State<'_, Arc<DesktopService>>) -> Result<(), String> {
     info!("Tauri command: cancel_dictation invoked");
     service.dismiss().await;
-    if let Some(indicator_win) = app.get_webview_window("indicator") {
-        indicator_win.hide().map_err(|err| err.to_string())?;
-    }
     Ok(())
 }
 

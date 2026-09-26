@@ -78,7 +78,6 @@ Running `./gradlew assembleDebug` or `./gradlew installDebug` automatically trig
 - **Cargo.lock**: Gitignored and untracked.
 - **Tauri codegen**: `crates/desktop/gen/schemas/*.json` are auto-generated outputs; regenerate via `bun run build`, avoid manual edits.
 - **Formatting**: `cargo fmt --check` passes cleanly at HEAD; always run `cargo fmt` on touched Rust files.
-- **Reference mock**: `crates/desktop/ui/` is a legacy HTML mock kept for visual reference; active UI is in `crates/desktop/frontend/`.
 - **System paths**: `.cargo/config.toml` configures local search paths for host tools. Do not put hardcoded machine-specific paths for NDK here.
 
 ## Testing conventions

@@ -88,9 +88,6 @@ open class VoiceInputMethodService : InputMethodService() {
 
     companion object {
         private const val TAG = "VoiceIME"
-        const val PREFS_NAME = ImeSettings.PREFS_NAME
-        const val KEY_GROQ_API_KEY = ImeSettings.KEY_GROQ_API_KEY
-        const val KEY_AUTO_SWITCH_BACK = ImeSettings.KEY_AUTO_SWITCH_BACK
     }
 
     private fun getApiKey(): String = ImeSettings.getApiKey(this)
@@ -137,10 +134,9 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     /**
-     * Robust navigation bar height calculation with multi-tier fallback:
+     * Robust navigation bar height calculation:
      * 1. Window insets from rootView or decorView (navigationBars or systemBars).
-     * 2. System resource identifier "navigation_bar_height" (e.g. 122px on Realme 3-button mode).
-     * 3. Static fallback: 48dp * density.
+     * 2. Static fallback: 48dp * density.
      */
     open fun getNavigationBarHeight(): Int {
         val insets = (rootView?.let { ViewCompat.getRootWindowInsets(it) }
@@ -150,26 +146,8 @@ open class VoiceInputMethodService : InputMethodService() {
         )?.bottom ?: 0
         if (insetsBottom > 0) return insetsBottom
 
-        val res = try {
-            resources
-        } catch (_: Exception) {
-            null
-        }
-
-        val resourceId = try {
-            res?.getIdentifier("navigation_bar_height", "dimen", "android") ?: 0
-        } catch (_: Exception) {
-            0
-        }
-
-        if (resourceId > 0 && res != null) {
-            try {
-                return res.getDimensionPixelSize(resourceId)
-            } catch (_: Exception) {}
-        }
-
         val density = try {
-            res?.displayMetrics?.density ?: 1f
+            resources?.displayMetrics?.density ?: 1f
         } catch (_: Exception) {
             1f
         }
@@ -727,18 +705,7 @@ open class VoiceInputMethodService : InputMethodService() {
             errorMsg.contains("Audio encoding error", ignoreCase = true) ||
             errorMsg.contains("Opus encoding failed", ignoreCase = true) ||
             errorMsg.contains("Opus", ignoreCase = true) -> {
-                val rawReason = when {
-                    errorMsg.contains("Opus encoding failed:", ignoreCase = true) ->
-                        errorMsg.substringAfterLast("Opus encoding failed:", "").trim()
-                    errorMsg.contains("Audio encoding error:", ignoreCase = true) ->
-                        errorMsg.substringAfterLast("Audio encoding error:", "").trim()
-                    else -> ""
-                }
-                val cleanReason = rawReason
-                    .removePrefix("Opus encoding failed:")
-                    .trim()
-                val reason = if (cleanReason.equals("Opus encoding failed", ignoreCase = true)) "" else cleanReason
-
+                val reason = errorMsg.substringAfter("Opus encoding failed:", "").trim()
                 if (reason.isNotEmpty()) {
                     "Lỗi nén âm thanh: Không thể nén Opus ($reason)"
                 } else {
@@ -771,13 +738,13 @@ open class VoiceInputMethodService : InputMethodService() {
     private fun startTimer() {
         stopTimer()
         sessionDurationSeconds = 0L
-        timerTextView?.text = SessionTimerHelper.formatDuration(0L)
+        timerTextView?.text = "%02d:%02d".format(0, 0)
         timerTextView?.visibility = View.VISIBLE
         timerJob = scope.launch {
             while (isActive) {
                 delay(1000L)
                 sessionDurationSeconds++
-                timerTextView?.text = SessionTimerHelper.formatDuration(sessionDurationSeconds)
+                timerTextView?.text = "%02d:%02d".format(sessionDurationSeconds / 60, sessionDurationSeconds % 60)
             }
         }
     }
@@ -787,47 +754,42 @@ open class VoiceInputMethodService : InputMethodService() {
         timerJob = null
     }
 
-    private data class ButtonStyle(
-        val bgColor: Int,
-        val textColor: Int,
-        val strokeColor: Int? = null,
-        val text: String
-    )
-
-    private fun getMicButtonStyle(isSessionActive: Boolean, isProcessing: Boolean): ButtonStyle {
-        return when {
-            isProcessing -> ButtonStyle(
-                bgColor = ImeUiHelper.COLOR_MIC_IDLE_BG,
-                textColor = ImeUiHelper.COLOR_MIC_IDLE_TEXT,
-                text = "Đang xử lý..."
-            )
-            isSessionActive -> ButtonStyle(
-                bgColor = ImeUiHelper.COLOR_MIC_ACTIVE_BG,
-                textColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
-                strokeColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
-                text = "Dừng lại"
-            )
-            else -> ButtonStyle(
-                bgColor = ImeUiHelper.COLOR_MIC_IDLE_BG,
-                textColor = ImeUiHelper.COLOR_MIC_IDLE_TEXT,
-                text = "Bắt đầu nói"
-            )
-        }
-    }
-
     private fun updateMicButtonStyle(isSessionActive: Boolean) {
-        val style = getMicButtonStyle(isSessionActive, isProcessing)
-        currentMicButtonText = style.text
+        val text: String
+        val bgColor: Int
+        val textColor: Int
+        val strokeColor: Int?
+        when {
+            isProcessing -> {
+                text = "Đang xử lý..."
+                bgColor = ImeUiHelper.COLOR_BUTTON_BG
+                textColor = ImeUiHelper.COLOR_BUTTON_TEXT
+                strokeColor = null
+            }
+            isSessionActive -> {
+                text = "Dừng lại"
+                bgColor = ImeUiHelper.COLOR_MIC_ACTIVE_BG
+                textColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT
+                strokeColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT
+            }
+            else -> {
+                text = "Bắt đầu nói"
+                bgColor = ImeUiHelper.COLOR_BUTTON_BG
+                textColor = ImeUiHelper.COLOR_BUTTON_TEXT
+                strokeColor = null
+            }
+        }
+        currentMicButtonText = text
         micButton?.apply {
             background = ImeUiHelper.createRoundedDrawable(
                 context = this@VoiceInputMethodService,
-                bgColor = style.bgColor,
+                bgColor = bgColor,
                 cornerRadiusDp = 8f,
-                strokeColor = style.strokeColor,
+                strokeColor = strokeColor,
                 strokeWidthDp = 1
             )
-            setTextColor(style.textColor)
-            text = style.text
+            setTextColor(textColor)
+            this.text = text
         }
     }
 
