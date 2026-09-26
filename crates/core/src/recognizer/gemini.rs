@@ -5,7 +5,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 use super::traits::SpeechRecognizer;
-use super::util::{build_stt_http_client, format_reqwest_error};
+use super::util::{build_stt_http_client, format_reqwest_error, HttpTimeoutConfig};
 use crate::audio::AudioBuffer;
 use crate::error::RecognizerError;
 
@@ -19,15 +19,6 @@ pub const DEFAULT_GEMINI_SYSTEM_INSTRUCTION: &str =
      giữ nguyên các thuật ngữ kỹ thuật tiếng Anh (software, code, AI, UI...). \
      Tuyệt đối không thêm lời chào, bình luận, giải thích, định dạng markdown, hoặc bất kỳ nội dung nào khác ngoài văn bản được nói.";
 
-/// Connection timeout for establishing a TCP connection to Gemini API.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
-
-/// Overall request timeout for transcription uploads.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// TCP keep-alive interval to prevent idle connection drops.
-const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
-
 /// Configuration for Google Gemini Speech Recognition API.
 #[derive(Debug, Clone)]
 pub struct GeminiConfig {
@@ -35,11 +26,8 @@ pub struct GeminiConfig {
     pub model: String,
     pub base_url: String,
     pub system_instruction: Option<String>,
-    pub user_prompt: Option<String>,
     pub temperature: Option<f32>,
-    pub connect_timeout: Duration,
-    pub request_timeout: Duration,
-    pub tcp_keepalive: Duration,
+    pub timeouts: HttpTimeoutConfig,
     pub simulate_opus_failure: bool,
 }
 
@@ -50,11 +38,8 @@ impl GeminiConfig {
             model: DEFAULT_GEMINI_MODEL.to_string(),
             base_url: DEFAULT_GEMINI_BASE_URL.to_string(),
             system_instruction: Some(DEFAULT_GEMINI_SYSTEM_INSTRUCTION.to_string()),
-            user_prompt: None,
             temperature: Some(0.0),
-            connect_timeout: CONNECT_TIMEOUT,
-            request_timeout: REQUEST_TIMEOUT,
-            tcp_keepalive: TCP_KEEPALIVE,
+            timeouts: HttpTimeoutConfig::default(),
             simulate_opus_failure: false,
         }
     }
@@ -82,28 +67,28 @@ impl GeminiConfig {
         self
     }
 
-    pub fn with_user_prompt(mut self, prompt: impl Into<String>) -> Self {
-        self.user_prompt = Some(prompt.into());
-        self
-    }
-
     pub fn with_temperature(mut self, temp: f32) -> Self {
         self.temperature = Some(temp);
         self
     }
 
+    pub fn with_timeouts(mut self, timeouts: HttpTimeoutConfig) -> Self {
+        self.timeouts = timeouts;
+        self
+    }
+
     pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
-        self.connect_timeout = timeout;
+        self.timeouts.connect_timeout = timeout;
         self
     }
 
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
-        self.request_timeout = timeout;
+        self.timeouts.request_timeout = timeout;
         self
     }
 
     pub fn with_tcp_keepalive(mut self, keepalive: Duration) -> Self {
-        self.tcp_keepalive = keepalive;
+        self.timeouts.tcp_keepalive = keepalive;
         self
     }
 
@@ -290,11 +275,7 @@ pub struct GeminiFlashAdapter {
 
 impl GeminiFlashAdapter {
     pub fn new(config: GeminiConfig) -> Self {
-        let client = build_stt_http_client(
-            config.connect_timeout,
-            config.request_timeout,
-            config.tcp_keepalive,
-        );
+        let client = build_stt_http_client(&config.timeouts);
         Self { config, client }
     }
 
@@ -356,20 +337,13 @@ impl GeminiFlashAdapter {
                     }],
                 });
 
-        let mut parts = vec![GeminiPart {
+        let parts = vec![GeminiPart {
             text: None,
             inline_data: Some(GeminiInlineData {
                 mime_type: "audio/ogg; codecs=opus".to_string(),
                 data: base64_audio,
             }),
         }];
-
-        if let Some(ref prompt) = self.config.user_prompt {
-            parts.push(GeminiPart {
-                text: Some(prompt.clone()),
-                inline_data: None,
-            });
-        }
 
         let contents = vec![GeminiContent {
             role: Some("user".to_string()),
@@ -405,7 +379,11 @@ impl GeminiFlashAdapter {
             return Err(RecognizerError::ApiKeyMissing);
         }
 
-        let client = build_stt_http_client(CONNECT_TIMEOUT, Duration::from_secs(10), TCP_KEEPALIVE);
+        let client = build_stt_http_client(&HttpTimeoutConfig {
+            connect_timeout: Duration::from_secs(6),
+            request_timeout: Duration::from_secs(10),
+            tcp_keepalive: Duration::from_secs(30),
+        });
 
         let url = format!("{}/models?key={}", base_url.trim_end_matches('/'), trimmed);
 
@@ -448,10 +426,7 @@ impl SpeechRecognizer for GeminiFlashAdapter {
         );
 
         let url = self.config.generate_content_url();
-
-        // Adaptive timeout: generous baseline (25s + 0.5s per audio second, clamped between 25s and 60s).
-        let attempt_timeout =
-            Duration::from_secs((25.0 + (audio.duration_seconds() * 0.5)).clamp(25.0, 60.0) as u64);
+        let timeout = self.config.timeouts.request_timeout;
 
         let req = self
             .client
@@ -461,10 +436,10 @@ impl SpeechRecognizer for GeminiFlashAdapter {
 
         crate::android::log_info(
             "GeminiSTT",
-            &format!("Dispatching request (timeout={attempt_timeout:?})"),
+            &format!("Dispatching request (timeout={timeout:?})"),
         );
 
-        let response = match tokio::time::timeout(attempt_timeout, req.send()).await {
+        let response = match tokio::time::timeout(timeout, req.send()).await {
             Ok(Ok(resp)) => {
                 crate::android::log_info(
                     "GeminiSTT",
@@ -490,10 +465,10 @@ impl SpeechRecognizer for GeminiFlashAdapter {
             Err(_) => {
                 crate::android::log_error(
                     "GeminiSTT",
-                    &format!("Transcription request timed out after {attempt_timeout:?}"),
+                    &format!("Transcription request timed out after {timeout:?}"),
                 );
                 return Err(RecognizerError::HttpError(format!(
-                    "Transcription request timed out after {attempt_timeout:?}"
+                    "Transcription request timed out after {timeout:?}"
                 )));
             }
         };
@@ -530,11 +505,16 @@ impl SpeechRecognizer for GeminiFlashAdapter {
         };
 
         if let Some(ref reason) = first_candidate.finish_reason {
-            if reason == "SAFETY" {
-                return Err(RecognizerError::ApiError {
-                    status: 400,
-                    message: "Gemini candidate blocked by safety filter".to_string(),
-                });
+            match reason.as_str() {
+                "STOP" | "MAX_TOKENS" => {}
+                _ => {
+                    return Err(RecognizerError::ApiError {
+                        status: 400,
+                        message: format!(
+                            "Gemini candidate blocked or incomplete with finish reason: {reason}"
+                        ),
+                    });
+                }
             }
         }
 
@@ -571,6 +551,11 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    fn sample_audio_buffer() -> AudioBuffer {
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        AudioBuffer::new(16000, 1, samples)
+    }
+
     #[test]
     fn test_gemini_config_defaults() {
         let config = GeminiConfig::new("test_api_key");
@@ -583,7 +568,6 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta"
         );
         assert_eq!(config.temperature, Some(0.0));
-        assert!(config.user_prompt.is_none());
         assert!(config.system_instruction.is_some());
         assert!(config
             .system_instruction
@@ -608,9 +592,7 @@ mod tests {
 
     #[test]
     fn test_prepare_audio_base64_opus() {
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let buf = AudioBuffer::new(16000, 1, samples);
-
+        let buf = sample_audio_buffer();
         let base64_str =
             GeminiFlashAdapter::prepare_audio_base64(&buf).expect("base64 prep should succeed");
         assert!(!base64_str.is_empty());
@@ -635,9 +617,7 @@ mod tests {
 
     #[test]
     fn test_prepare_request_structure() {
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let buf = AudioBuffer::new(16000, 1, samples);
-
+        let buf = sample_audio_buffer();
         let adapter = GeminiFlashAdapter::with_api_key("test_key");
         let req = adapter.prepare_request(&buf).expect("request prep");
 
@@ -648,7 +628,7 @@ mod tests {
             .expect("system instruction present");
         assert!(sys.parts[0].text.as_ref().unwrap().contains("nguyên văn"));
 
-        // Verify contents - only audio inline data when no user_prompt is configured
+        // Verify contents - only audio inline data, no extraneous text parts
         assert_eq!(req.contents.len(), 1);
         let content = &req.contents[0];
         assert_eq!(content.role, Some("user".to_string()));
@@ -694,26 +674,8 @@ mod tests {
     }
 
     #[test]
-    fn test_prepare_request_with_optional_user_prompt() {
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let buf = AudioBuffer::new(16000, 1, samples);
-
-        let config = GeminiConfig::new("test_key").with_user_prompt("Custom prompt");
-        let adapter = GeminiFlashAdapter::new(config);
-        let req = adapter.prepare_request(&buf).expect("request prep");
-
-        assert_eq!(req.contents[0].parts.len(), 2);
-        assert_eq!(
-            req.contents[0].parts[1].text.as_deref(),
-            Some("Custom prompt")
-        );
-    }
-
-    #[test]
     fn test_prepare_request_simulated_opus_failure() {
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let buf = AudioBuffer::new(16000, 1, samples);
-
+        let buf = sample_audio_buffer();
         let config = GeminiConfig::new("test_key").with_simulate_opus_failure(true);
         let adapter = GeminiFlashAdapter::new(config);
 
@@ -876,7 +838,6 @@ mod tests {
                     break;
                 }
             } else if header_len.is_some() && content_length.is_none() {
-                // If there's no Content-Length header, headers are enough (e.g. GET request)
                 break;
             }
         }
@@ -945,9 +906,7 @@ mod tests {
             ]
         }"#;
         let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let result = mock
             .adapter
@@ -970,9 +929,7 @@ mod tests {
     async fn test_gemini_transcribe_empty_candidates_returns_empty_string() {
         let body = r#"{"candidates": []}"#;
         let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let result = mock
             .adapter
@@ -986,9 +943,7 @@ mod tests {
     async fn test_gemini_transcribe_candidate_no_parts_returns_empty_string() {
         let body = r#"{"candidates": [{"content": {"parts": []}, "finishReason": "STOP"}]}"#;
         let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let result = mock
             .adapter
@@ -1002,15 +957,29 @@ mod tests {
     async fn test_gemini_transcribe_safety_block_returns_api_error_400() {
         let body = r#"{"candidates": [{"finishReason": "SAFETY"}]}"#;
         let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let err = mock.adapter.transcribe(&audio).await.unwrap_err();
         match err {
             RecognizerError::ApiError { status, message } => {
                 assert_eq!(status, 400);
-                assert!(message.contains("blocked by safety filter"));
+                assert!(message.contains("finish reason: SAFETY"));
+            }
+            other => panic!("Expected ApiError 400, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_gemini_transcribe_recitation_block_returns_api_error_400() {
+        let body = r#"{"candidates": [{"finishReason": "RECITATION"}]}"#;
+        let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
+        let audio = sample_audio_buffer();
+
+        let err = mock.adapter.transcribe(&audio).await.unwrap_err();
+        match err {
+            RecognizerError::ApiError { status, message } => {
+                assert_eq!(status, 400);
+                assert!(message.contains("finish reason: RECITATION"));
             }
             other => panic!("Expected ApiError 400, got {other:?}"),
         }
@@ -1020,9 +989,7 @@ mod tests {
     async fn test_gemini_transcribe_prompt_feedback_block_returns_api_error_400() {
         let body = r#"{"promptFeedback": {"blockReason": "SAFETY"}, "candidates": []}"#;
         let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let err = mock.adapter.transcribe(&audio).await.unwrap_err();
         match err {
@@ -1038,9 +1005,7 @@ mod tests {
     async fn test_gemini_transcribe_429_rate_limit() {
         let body = r#"{"error": {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}}"#;
         let mock = spawn_mock_gemini_server("my_key", "429 Too Many Requests", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let err = mock.adapter.transcribe(&audio).await.unwrap_err();
         match err {
@@ -1057,9 +1022,7 @@ mod tests {
     async fn test_gemini_transcribe_400_invalid_key() {
         let body = r#"{"error": {"code": 400, "message": "API key not valid", "status": "INVALID_ARGUMENT"}}"#;
         let mock = spawn_mock_gemini_server("bad_key", "400 Bad Request", body).await;
-
-        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
-        let audio = AudioBuffer::new(16000, 1, samples);
+        let audio = sample_audio_buffer();
 
         let err = mock.adapter.transcribe(&audio).await.unwrap_err();
         match err {
@@ -1069,6 +1032,43 @@ mod tests {
                 assert!(message.contains("API key not valid"));
             }
             other => panic!("Expected ApiError 400, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_gemini_transcribe_timeout_respects_request_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Server sleeps longer than request_timeout without sending headers
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        });
+
+        let base_url = format!("http://{addr}/v1beta");
+        let config = GeminiConfig::new("fast_fail_key")
+            .with_base_url(&base_url)
+            .with_request_timeout(Duration::from_millis(50));
+
+        let adapter = GeminiFlashAdapter::new(config);
+        let audio = sample_audio_buffer();
+
+        let t_start = std::time::Instant::now();
+        let err = adapter.transcribe(&audio).await.unwrap_err();
+        let elapsed = t_start.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(400),
+            "Should fail fast before 400ms: {elapsed:?}"
+        );
+        match err {
+            RecognizerError::HttpError(msg) => {
+                assert!(msg.contains("timed out"));
+            }
+            other => panic!("Expected HttpError, got {other:?}"),
         }
     }
 

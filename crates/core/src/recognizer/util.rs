@@ -2,6 +2,24 @@ use std::time::Duration;
 
 use reqwest::{Client, ClientBuilder};
 
+/// Encapsulates standard timeout and keep-alive configuration for STT HTTP clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HttpTimeoutConfig {
+    pub connect_timeout: Duration,
+    pub request_timeout: Duration,
+    pub tcp_keepalive: Duration,
+}
+
+impl Default for HttpTimeoutConfig {
+    fn default() -> Self {
+        Self {
+            connect_timeout: Duration::from_secs(6),
+            request_timeout: Duration::from_secs(60),
+            tcp_keepalive: Duration::from_secs(30),
+        }
+    }
+}
+
 /// Formats a reqwest::Error including the full underlying causal chain.
 pub fn format_reqwest_error(e: &reqwest::Error) -> String {
     let mut msg = e.to_string();
@@ -16,11 +34,7 @@ pub fn format_reqwest_error(e: &reqwest::Error) -> String {
 /// Creates a reqwest Client tuned for STT Cloud APIs:
 /// - Android: HTTP/2 multiplexing + connection pool
 /// - Non-Android: HTTP/1.1 only to avoid MTU/PPPoE flow-control stalls
-pub fn build_stt_http_client(
-    connect_timeout: Duration,
-    request_timeout: Duration,
-    tcp_keepalive: Duration,
-) -> Client {
+pub fn build_stt_http_client(timeouts: &HttpTimeoutConfig) -> Client {
     #[allow(unused_mut)]
     let mut builder = ClientBuilder::new();
 
@@ -41,9 +55,9 @@ pub fn build_stt_http_client(
 
     builder
         .tcp_nodelay(true)
-        .connect_timeout(connect_timeout)
-        .timeout(request_timeout)
-        .tcp_keepalive(tcp_keepalive)
+        .connect_timeout(timeouts.connect_timeout)
+        .timeout(timeouts.request_timeout)
+        .tcp_keepalive(timeouts.tcp_keepalive)
         .build()
         .expect("failed to build STT HTTP client")
 }

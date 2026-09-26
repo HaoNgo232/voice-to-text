@@ -37,11 +37,11 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// - **Desktop**: retains `.http1_only()` to prevent PPPoE flow-control stalls on Linux MTU 1492.
 /// - Explicit short timeouts and connection recycling prevent hanging on dead radio sockets.
 fn build_groq_client(config: &GroqConfig) -> Client {
-    super::util::build_stt_http_client(
-        config.connect_timeout,
-        config.request_timeout,
-        config.tcp_keepalive,
-    )
+    super::util::build_stt_http_client(&super::util::HttpTimeoutConfig {
+        connect_timeout: config.connect_timeout,
+        request_timeout: config.request_timeout,
+        tcp_keepalive: config.tcp_keepalive,
+    })
 }
 
 /// Configuration for Groq Whisper Cloud API.
