@@ -315,11 +315,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 leftMargin = dp8
             }
             setOnClickListener {
-                requestHideSelf(0)
-                val intent = Intent(this@VoiceInputMethodService, HistoryActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                startActivity(intent)
+                openHistoryActivity()
             }
         }
         topRow.addView(historyButton)
@@ -859,6 +855,18 @@ open class VoiceInputMethodService : InputMethodService() {
             startActivity(intent)
         } catch (e: Exception) {
             Log.e(TAG, "Không thể mở MainActivity", e)
+        }
+    }
+
+    internal fun openHistoryActivity() {
+        try {
+            requestHideSelf(0)
+            val intent = Intent(this, HistoryActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Không thể mở HistoryActivity", e)
         }
     }
 

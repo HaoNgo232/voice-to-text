@@ -1,5 +1,6 @@
 package com.voicetotext.android
 
+import android.content.Intent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -925,6 +927,25 @@ class VoiceImeAudioAndInjectionTest {
         assertTrue("isErrorState must be true", service.isErrorState)
         assertEquals("Chưa cấu hình API Key. Vui lòng mở Cài đặt.", service.currentStatus)
     }
+
+    @Test
+    fun testOpenHistoryActivityRequestsHideSelfAndStartsActivity() {
+        var hideRequested = false
+        var startedIntent: Intent? = null
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+            override fun requestHideSelf(flags: Int) {
+                hideRequested = true
+            }
+            override fun startActivity(intent: Intent?) {
+                startedIntent = intent
+            }
+        }
+        service.openHistoryActivity()
+        assertTrue("requestHideSelf must be called", hideRequested)
+        assertNotNull("Intent must be launched", startedIntent)
+    }
 }
+
 
 
