@@ -405,39 +405,49 @@ class HistoryActivity : AppCompatActivity() {
         card.addView(headerRow)
 
         // Card Body: Transcript or Error message
-        if (item.isSuccess) {
-            val transcriptView = TextView(this).apply {
-                text = item.transcriptText
+        val bodyContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp12, 0, dp12)
+        }
+
+        fun showSuccessBody(text: String) {
+            bodyContainer.removeAllViews()
+            val transcriptView = TextView(this@HistoryActivity).apply {
+                this.text = text
                 textSize = 15f
                 setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
                 setTextIsSelectable(true)
                 setLineSpacing(0f, 1.25f)
-                setPadding(0, dp12, 0, dp12)
             }
-            card.addView(transcriptView)
-        } else {
-            val errorContainer = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dp12, 0, dp12)
-            }
-            val errMsg = (item.status as? TranscriptionStatus.Failed)?.errorMessage ?: "Lỗi phiên âm"
-            val errorText = TextView(this).apply {
+            bodyContainer.addView(transcriptView)
+        }
+
+        fun showErrorBody(errMsg: String) {
+            bodyContainer.removeAllViews()
+            val errorText = TextView(this@HistoryActivity).apply {
                 text = errMsg
                 textSize = 14f
                 setTextColor(ImeUiHelper.COLOR_MIC_ACTIVE_TEXT)
                 setTypeface(typeface, Typeface.BOLD)
             }
-            errorContainer.addView(errorText)
+            bodyContainer.addView(errorText)
 
-            val retryHint = TextView(this).apply {
+            val retryHint = TextView(this@HistoryActivity).apply {
                 text = "Bấm Thử lại để nhận diện lại mà không cần nói lại"
                 textSize = 13f
                 setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
                 setPadding(0, (4 * density).toInt(), 0, 0)
             }
-            errorContainer.addView(retryHint)
-            card.addView(errorContainer)
+            bodyContainer.addView(retryHint)
         }
+
+        if (item.isSuccess) {
+            showSuccessBody(item.transcriptText)
+        } else {
+            val errMsg = (item.status as? TranscriptionStatus.Failed)?.errorMessage ?: "Lỗi phiên âm"
+            showErrorBody(errMsg)
+        }
+        card.addView(bodyContainer)
 
         // Action Buttons Row (wrapped in HorizontalScrollView to avoid truncation)
         val actionsScroll = HorizontalScrollView(this).apply {
@@ -468,57 +478,53 @@ class HistoryActivity : AppCompatActivity() {
             actionsRow.addView(audioBtn)
         }
 
-        // 2. Retry Button (if failed & has audio)
-        if (item.isFailed && item.hasAudio) {
-            val retryBtn = createActionButton(
-                text = "Thử lại",
-                textColor = ImeUiHelper.COLOR_BUTTON_TEXT,
-                bgColor = ImeUiHelper.COLOR_BUTTON_BG,
-                strokeColor = null
-            )
-            retryBtn.setOnClickListener {
-                retryBtn.isEnabled = false
-                retryBtn.text = "Đang xử lý lại..."
-                activityScope.launch {
-                    val result = engine.retrySession(item.id)
-                    if (result.isSuccess) {
-                        Toast.makeText(this@HistoryActivity, "Nhận diện lại thành công", Toast.LENGTH_SHORT).show()
-                        loadHistory()
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Lỗi không xác định"
-                        Toast.makeText(this@HistoryActivity, "Thử lại thất bại: $err", Toast.LENGTH_LONG).show()
-                        retryBtn.isEnabled = true
-                        retryBtn.text = "Thử lại"
-                    }
-                }
-            }
-            actionsRow.addView(retryBtn)
-        }
-
-        // 3. Copy Button (if success)
-        if (item.isSuccess) {
+        fun createCopyButton(text: String): Button {
             val copyBtn = createActionButton("Sao chép")
             copyBtn.setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText("Bản ghi âm", item.transcriptText)
+                val clip = ClipData.newPlainText("Bản ghi phiên âm", text)
                 clipboard.setPrimaryClip(clip)
                 Toast.makeText(this@HistoryActivity, "Đã sao chép vào bộ nhớ tạm", Toast.LENGTH_SHORT).show()
             }
-            actionsRow.addView(copyBtn)
+            return copyBtn
+        }
 
-            // 4. Share Button (if success)
+        fun createShareButton(text: String): Button {
             val shareBtn = createActionButton("Chia sẻ")
             shareBtn.setOnClickListener {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, item.transcriptText)
+                    putExtra(Intent.EXTRA_TEXT, text)
                 }
                 startActivity(Intent.createChooser(shareIntent, "Chia sẻ phiên âm"))
             }
-            actionsRow.addView(shareBtn)
+            return shareBtn
         }
 
-        // 5. Delete Button
+        // 2. Retry Button & Inline Progress Indicator (if failed & has audio)
+        val retryContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val retryProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleSmall).apply {
+            visibility = View.GONE
+            val pSize = (18 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(pSize, pSize).apply {
+                marginEnd = (6 * density).toInt()
+            }
+        }
+        retryContainer.addView(retryProgress)
+
+        val retryBtn = createActionButton(
+            text = "Thử lại",
+            textColor = ImeUiHelper.COLOR_BUTTON_TEXT,
+            bgColor = ImeUiHelper.COLOR_BUTTON_BG,
+            strokeColor = null
+        )
+        retryContainer.addView(retryBtn)
+
+        // 5. Delete Button (declared early so success buttons can insert before it)
         val deleteBtn = createActionButton(
             text = "Xóa",
             textColor = ImeUiHelper.COLOR_MIC_ACTIVE_TEXT,
@@ -526,17 +532,85 @@ class HistoryActivity : AppCompatActivity() {
             strokeColor = ImeUiHelper.COLOR_BORDER
         )
         deleteBtn.setOnClickListener {
+            AlertDialog.Builder(this@HistoryActivity)
+                .setTitle("Xác nhận xóa")
+                .setMessage("Bạn có chắc chắn muốn xóa bản ghi này không?")
+                .setPositiveButton("Xóa") { _, _ ->
+                    activityScope.launch {
+                        val result = engine.deleteRecord(item.id)
+                        if (result.isSuccess && result.getOrDefault(false)) {
+                            Toast.makeText(this@HistoryActivity, "Đã xóa bản ghi", Toast.LENGTH_SHORT).show()
+                            loadHistory()
+                        } else {
+                            val err = result.exceptionOrNull()?.message ?: "Lỗi khi xóa bản ghi"
+                            Toast.makeText(this@HistoryActivity, err, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                .setNegativeButton("Hủy", null)
+                .show()
+        }
+
+        retryBtn.setOnClickListener {
+            retryBtn.isEnabled = false
+            retryBtn.text = "Đang xử lý lại..."
+            retryProgress.visibility = View.VISIBLE
             activityScope.launch {
-                val result = engine.deleteRecord(item.id)
-                if (result.isSuccess && result.getOrDefault(false)) {
-                    Toast.makeText(this@HistoryActivity, "Đã xóa bản ghi", Toast.LENGTH_SHORT).show()
-                    loadHistory()
+                val result = engine.retrySession(item.id)
+                if (result.isSuccess) {
+                    val newTranscript = result.getOrThrow()
+                    Toast.makeText(this@HistoryActivity, "Nhận diện lại thành công", Toast.LENGTH_SHORT).show()
+
+                    // In-place card update: no jarring full re-renders
+                    badgeView.text = "Thành công"
+                    badgeView.setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+                    badgeView.background = ImeUiHelper.createRoundedDrawable(
+                        this@HistoryActivity,
+                        ImeUiHelper.COLOR_BACKGROUND,
+                        4f,
+                        ImeUiHelper.COLOR_BORDER,
+                        1
+                    )
+                    showSuccessBody(newTranscript)
+
+                    // Remove retry button/spinner
+                    actionsRow.removeView(retryContainer)
+
+                    // Insert copy and share buttons in-place before delete button
+                    val deleteIdx = actionsRow.indexOfChild(deleteBtn).coerceAtLeast(0)
+                    actionsRow.addView(createCopyButton(newTranscript), deleteIdx)
+                    actionsRow.addView(createShareButton(newTranscript), deleteIdx + 1)
+
+                    // Update in-memory item
+                    allItems = allItems.map {
+                        if (it.id == item.id) {
+                            it.copy(
+                                transcriptText = newTranscript,
+                                status = TranscriptionStatus.Success
+                            )
+                        } else {
+                            it
+                        }
+                    }
                 } else {
-                    val err = result.exceptionOrNull()?.message ?: "Lỗi khi xóa bản ghi"
-                    Toast.makeText(this@HistoryActivity, err, Toast.LENGTH_SHORT).show()
+                    val err = result.exceptionOrNull()?.message ?: "Lỗi không xác định"
+                    Toast.makeText(this@HistoryActivity, "Thử lại thất bại: $err", Toast.LENGTH_LONG).show()
+                    retryProgress.visibility = View.GONE
+                    retryBtn.isEnabled = true
+                    retryBtn.text = "Thử lại"
                 }
             }
         }
+
+        if (item.isFailed && item.hasAudio) {
+            actionsRow.addView(retryContainer)
+        }
+
+        if (item.isSuccess) {
+            actionsRow.addView(createCopyButton(item.transcriptText))
+            actionsRow.addView(createShareButton(item.transcriptText))
+        }
+
         actionsRow.addView(deleteBtn)
 
         actionsScroll.addView(actionsRow)
@@ -597,7 +671,7 @@ class HistoryActivity : AppCompatActivity() {
     private fun showClearAllConfirmation() {
         AlertDialog.Builder(this)
             .setTitle("Xóa tất cả lịch sử")
-            .setMessage("Bạn có chắc chắn muốn xóa toàn bộ lịch sử và tệp ghi âm không?")
+            .setMessage("Bạn có chắc chắn muốn xóa toàn bộ lịch sử và bộ đệm âm thanh không?")
             .setPositiveButton("Xóa") { _, _ ->
                 activityScope.launch {
                     val result = engine.clearAllHistory()
