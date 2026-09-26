@@ -1,6 +1,6 @@
 # Progress: Android Transcription History Management & Offline Retry
 
-- [ ] **01-persistent-transcription-status-and-session-retry**: Core Rust storage & JNI
+- [x] **01-persistent-transcription-status-and-session-retry**: Core Rust storage & JNI
 - [ ] **02-android-history-bridge-and-viewmodel**: Android bridge, parser, & engine wrapper
 - [ ] **03-audio-buffer-playback-preview**: Native `MediaPlayer` audio preview controller
 - [ ] **04-history-activity-management-screen**: Dedicated `HistoryActivity` UI per `minimalist-ui`

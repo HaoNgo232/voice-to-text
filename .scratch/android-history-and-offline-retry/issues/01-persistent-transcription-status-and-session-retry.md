@@ -7,9 +7,9 @@ Enable `crates/core` to record both successful and failed dictation sessions in 
 
 **Status:** ready-for-agent
 
-- [ ] `TranscriptionStatus` enum added to `TranscriptRecord` with backwards-compatible serde (`Success` default).
-- [ ] `StorageManager` supports recording failed sessions and updating records in-place on retry.
-- [ ] `DictationEngine::handle_transcription_result` records failures immediately with audio buffer path.
-- [ ] `DictationEngine::retry_session` loads audio from disk, re-transcribes, and updates record to `Success`.
-- [ ] JNI export functions added for `getHistoryJson`, `retrySession`, `deleteHistoryRecord`, `clearAllHistory`.
-- [ ] Hermetic tests verify failure persistence, retention sync, and in-place retry updates.
+- [x] `TranscriptionStatus` enum added to `TranscriptRecord` with backwards-compatible serde (`Success` default).
+- [x] `StorageManager` supports recording failed sessions and updating records in-place on retry.
+- [x] `DictationEngine::handle_transcription_result` records failures immediately with audio buffer path.
+- [x] `DictationEngine::retry_session` loads audio from disk, re-transcribes, and updates record to `Success`.
+- [x] JNI export functions added for `getHistoryJson`, `retrySession`, `deleteHistoryRecord`, `clearAllHistory`.
+- [x] Hermetic tests verify failure persistence, retention sync, and in-place retry updates.

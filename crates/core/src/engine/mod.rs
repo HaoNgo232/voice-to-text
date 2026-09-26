@@ -155,6 +155,47 @@ impl DictationEngine {
         .await
     }
 
+    /// Re-transcribes a specific past session by its session ID without re-speaking.
+    ///
+    /// Locates the session in history, loads the preserved audio buffer file from disk,
+    /// submits to speech recognition, and upon success updates the record in-place
+    /// from `Failed` to `Success`.
+    pub async fn retry_session(&mut self, session_id: &str) -> Result<String, DictationError> {
+        let record = self
+            .storage
+            .history()
+            .into_iter()
+            .find(|r| r.id == session_id)
+            .ok_or(DictationError::NoPreviousSession)?;
+
+        let audio_path = record
+            .audio_file_path
+            .filter(|p| p.exists())
+            .ok_or(DictationError::NoPreviousSession)?;
+
+        let audio = self.storage.load_audio(&audio_path)?;
+
+        self.last_session = Some(LastSession {
+            session_id: session_id.to_string(),
+            audio_buffer: audio.clone(),
+            audio_file_path: audio_path.clone(),
+        });
+
+        let result = self.recognizer.transcribe(&audio).await;
+        match result {
+            Ok(transcript) => {
+                self.storage.update_success(session_id, &transcript)?;
+
+                if let Some(ref injector) = self.injector {
+                    injector.inject(&transcript).await?;
+                }
+
+                Ok(transcript)
+            }
+            Err(err) => Err(DictationError::Recognizer(err)),
+        }
+    }
+
     /// Recovers the most recent session from in-memory state or disk buffer cache.
     fn get_or_recover_last_session(&self) -> Result<LastSession, DictationError> {
         if let Some(last) = self.last_session.as_ref() {
@@ -201,12 +242,15 @@ impl DictationEngine {
         match result {
             Ok(transcript) => {
                 let duration_sec = audio.duration_seconds();
-                self.storage.record_success(
-                    &session_id,
-                    Some(audio_path),
-                    duration_sec,
-                    &transcript,
-                )?;
+                let updated = self.storage.update_success(&session_id, &transcript)?;
+                if !updated {
+                    self.storage.record_success(
+                        &session_id,
+                        Some(audio_path),
+                        duration_sec,
+                        &transcript,
+                    )?;
+                }
 
                 if let Some(ref injector) = self.injector {
                     injector.inject(&transcript).await?;
@@ -214,7 +258,16 @@ impl DictationEngine {
 
                 Ok(transcript)
             }
-            Err(err) => Err(DictationError::Recognizer(err)),
+            Err(err) => {
+                let duration_sec = audio.duration_seconds();
+                self.storage.record_failure(
+                    &session_id,
+                    Some(audio_path),
+                    duration_sec,
+                    &err.to_string(),
+                )?;
+                Err(DictationError::Recognizer(err))
+            }
         }
     }
 
@@ -285,6 +338,11 @@ impl DictationEngine {
     pub fn delete_history_record(&mut self, id: &str) -> Result<bool, DictationError> {
         Ok(self.storage.delete_history_record(id)?)
     }
+
+    /// Clears all transcription history records and removes associated cached audio files.
+    pub fn clear_history(&mut self) -> Result<(), DictationError> {
+        Ok(self.storage.clear_history()?)
+    }
 }
 
 #[cfg(test)]
@@ -292,6 +350,7 @@ mod tests {
     use super::*;
     use crate::audio::WavFileAudioSource;
     use crate::recognizer::FakeSpeechRecognizer;
+    use crate::storage::TranscriptionStatus;
     use tempfile::tempdir;
 
     #[tokio::test]
@@ -510,5 +569,81 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].transcript_text, recovered_text);
         assert_eq!(history[0].audio_file_path, Some(saved_path));
+        assert_eq!(history[0].status, TranscriptionStatus::Success);
+    }
+
+    #[tokio::test]
+    async fn test_retry_session_in_place_update_and_guards() {
+        use crate::audio::DynamicAudioSource;
+
+        let temp_dir = tempdir().expect("tempdir");
+        let source = DynamicAudioSource::new(16000, 1);
+        let failing_recognizer = Arc::new(FakeSpeechRecognizer::with_error("HTTP 500 API Crash"));
+        let injector = Arc::new(crate::injector::InMemoryRecordingInjector::new());
+
+        let mut engine = DictationEngine::with_cache_dir(
+            Box::new(source.clone()),
+            failing_recognizer,
+            temp_dir.path(),
+        )
+        .expect("engine")
+        .with_injector(injector.clone());
+
+        // 1. Record audio samples
+        engine.start_session().expect("start session");
+        let samples: Vec<i16> = (1..=1600).collect();
+        source.push_samples(&samples);
+
+        // 2. Transcription fails
+        let result = engine.stop_and_transcribe().await;
+        assert!(result.is_err());
+
+        // 3. Verify failure is immediately persisted in history
+        let history = engine.history();
+        assert_eq!(history.len(), 1);
+        let session_id = history[0].id.clone();
+        assert_eq!(
+            history[0].status,
+            TranscriptionStatus::Failed {
+                error_message: "Simulated recognizer error: HTTP 500 API Crash".to_string()
+            }
+        );
+        assert_eq!(history[0].transcript_text, "");
+        assert!(history[0].audio_file_path.as_ref().unwrap().exists());
+
+        // 4. Swap recognizer to success
+        let success_text = "Thử lại phiên âm cụ thể thành công rực rỡ!";
+        engine.set_recognizer(Arc::new(FakeSpeechRecognizer::with_canned_text(
+            success_text,
+        )));
+
+        // 5. Call retry_session(session_id)
+        let retry_result = engine
+            .retry_session(&session_id)
+            .await
+            .expect("retry_session must succeed");
+        assert_eq!(retry_result, success_text);
+
+        // 6. Verify in-place update from Failed to Success without duplicate record
+        let updated_history = engine.history();
+        assert_eq!(updated_history.len(), 1);
+        assert_eq!(updated_history[0].id, session_id);
+        assert_eq!(updated_history[0].status, TranscriptionStatus::Success);
+        assert_eq!(updated_history[0].transcript_text, success_text);
+
+        // 7. Verify injector was called on retry
+        assert_eq!(injector.count(), 1);
+        assert_eq!(injector.last_injected().as_deref(), Some(success_text));
+
+        // 8. Error guards
+        let non_existent = engine.retry_session("non-existent-id").await;
+        assert!(matches!(
+            non_existent,
+            Err(DictationError::NoPreviousSession)
+        ));
+
+        // 9. Clear history
+        engine.clear_history().expect("clear history");
+        assert_eq!(engine.history().len(), 0);
     }
 }

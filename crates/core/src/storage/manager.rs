@@ -77,6 +77,30 @@ impl StorageManager {
         Ok(record)
     }
 
+    /// Records a failed transcription into history and persists it to disk.
+    pub fn record_failure(
+        &mut self,
+        session_id: &str,
+        audio_path: Option<PathBuf>,
+        duration_sec: f32,
+        error_message: &str,
+    ) -> Result<TranscriptRecord, StorageError> {
+        let record =
+            TranscriptRecord::new_failed(session_id, duration_sec, error_message, audio_path);
+        self.history_store.add_record(record.clone())?;
+        Ok(record)
+    }
+
+    /// Updates a transcript record in history to success with new transcript text.
+    pub fn update_success(
+        &mut self,
+        session_id: &str,
+        transcript_text: &str,
+    ) -> Result<bool, StorageError> {
+        self.history_store
+            .update_record_success(session_id, transcript_text)
+    }
+
     /// Immediately deletes all cached audio files, syncs history to decouple audio paths,
     /// and returns the reclaimed byte count and number of files removed.
     pub fn purge_audio_cache(&mut self) -> Result<CacheStats, StorageError> {
@@ -123,6 +147,18 @@ impl StorageManager {
             }
         }
         self.history_store.delete_record(id)
+    }
+
+    /// Clears all transcription history records and unlinks any cached audio files.
+    pub fn clear_history(&mut self) -> Result<(), StorageError> {
+        for record in self.history_store.records() {
+            if let Some(ref path) = record.audio_file_path {
+                if path.exists() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        self.history_store.clear_all()
     }
 }
 
@@ -210,5 +246,64 @@ mod tests {
         // Load WAV via StorageManager
         let loaded_wav = manager.load_audio(&wav_path).expect("load wav");
         assert_eq!(loaded_wav, expected_buffer);
+    }
+
+    #[test]
+    fn test_storage_manager_failure_update_success_and_clear_history() {
+        let dir = tempdir().expect("tempdir");
+        let mut manager = StorageManager::new(dir.path()).expect("new manager");
+
+        let buffer = sample_buffer();
+        let (session_id, path) = manager.save_audio(&buffer).expect("save audio");
+        assert!(path.exists());
+
+        // Record failure
+        let failed_record = manager
+            .record_failure(
+                &session_id,
+                Some(path.clone()),
+                0.25,
+                "API rate limit reached (HTTP 429)",
+            )
+            .expect("record failure");
+        assert_eq!(
+            failed_record.status,
+            super::super::history::TranscriptionStatus::Failed {
+                error_message: "API rate limit reached (HTTP 429)".to_string()
+            }
+        );
+
+        let hist = manager.history();
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].id, session_id);
+        assert_eq!(
+            hist[0].status,
+            super::super::history::TranscriptionStatus::Failed {
+                error_message: "API rate limit reached (HTTP 429)".to_string()
+            }
+        );
+
+        // Update in place to success
+        let ok = manager
+            .update_success(&session_id, "Nội dung thử lại đã thành công")
+            .expect("update success");
+        assert!(ok);
+
+        let hist_updated = manager.history();
+        assert_eq!(hist_updated.len(), 1);
+        assert_eq!(
+            hist_updated[0].status,
+            super::super::history::TranscriptionStatus::Success
+        );
+        assert_eq!(
+            hist_updated[0].transcript_text,
+            "Nội dung thử lại đã thành công"
+        );
+        assert_eq!(hist_updated[0].audio_file_path, Some(path.clone()));
+
+        // Clear history: both history store and audio file should be removed
+        manager.clear_history().expect("clear history");
+        assert_eq!(manager.history().len(), 0);
+        assert!(!path.exists());
     }
 }

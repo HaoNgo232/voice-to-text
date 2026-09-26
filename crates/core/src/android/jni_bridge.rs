@@ -281,6 +281,65 @@ impl AndroidBridgeCore {
         engine.cache_size().map_err(|e| e.to_string())
     }
 
+    /// Returns all past transcription history records formatted as a JSON string.
+    pub fn get_history_json(&self) -> Result<String, String> {
+        let lock = self.engine.lock().unwrap();
+        let engine = lock
+            .as_ref()
+            .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
+        let history = engine.history();
+        serde_json::to_string(&history).map_err(|e| format!("Serialization error: {e}"))
+    }
+
+    /// Retries transcribing a specific past session by ID without re-speaking.
+    pub fn retry_session(&self, session_id: &str) -> Result<String, String> {
+        let t0 = std::time::Instant::now();
+        crate::android::log_info(
+            "VoiceToTextBridge",
+            &format!("retry_session invoked from JNI for session '{session_id}'"),
+        );
+
+        let mut lock = self.engine.lock().unwrap();
+        let engine = lock
+            .as_mut()
+            .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
+
+        let res = self
+            .runtime
+            .block_on(async { engine.retry_session(session_id).await })
+            .map_err(|e| format!("Retry failed: {e}"));
+
+        crate::android::log_info(
+            "VoiceToTextBridge",
+            &format!("retry_session completed in {:.2?}", t0.elapsed()),
+        );
+        res
+    }
+
+    /// Deletes a specific history record and its associated cached audio file.
+    pub fn delete_history_record(&self, session_id: &str) -> Result<bool, String> {
+        let mut lock = self.engine.lock().unwrap();
+        let engine = lock
+            .as_mut()
+            .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
+
+        engine
+            .delete_history_record(session_id)
+            .map_err(|e| format!("Delete history record failed: {e}"))
+    }
+
+    /// Clears all transcription history records and deletes associated cached audio files.
+    pub fn clear_all_history(&self) -> Result<(), String> {
+        let mut lock = self.engine.lock().unwrap();
+        let engine = lock
+            .as_mut()
+            .ok_or_else(|| "Engine not initialized. Call initEngine first.".to_string())?;
+
+        engine
+            .clear_history()
+            .map_err(|e| format!("Clear history failed: {e}"))
+    }
+
     /// Exposes audio source for inspection.
     pub fn audio_source(&self) -> &AndroidAudioSource {
         &self.audio_source
@@ -447,6 +506,78 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_destroyEng
     global_bridge().destroy_engine();
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_getHistoryJson(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let result = global_bridge().get_history_json();
+    return_jstring_result(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_retrySession(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: JString,
+) -> jstring {
+    let session_id_str: String = match env.get_string(&session_id) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading session_id: {e}");
+            let _ = env.throw_new("java/lang/IllegalArgumentException", e.to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    let result = global_bridge().retry_session(&session_id_str);
+    return_jstring_result(&mut env, result)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_deleteHistoryRecord(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: JString,
+) -> jboolean {
+    let session_id_str: String = match env.get_string(&session_id) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading session_id: {e}");
+            let _ = env.throw_new("java/lang/IllegalArgumentException", e.to_string());
+            return JNI_FALSE;
+        }
+    };
+    match global_bridge().delete_history_record(&session_id_str) {
+        Ok(deleted) => {
+            if deleted {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
+        Err(e) => {
+            error!("deleteHistoryRecord failed: {e}");
+            let _ = env.throw_new("java/lang/IllegalStateException", e);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_clearAllHistory(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    match global_bridge().clear_all_history() {
+        Ok(_) => JNI_TRUE,
+        Err(e) => {
+            error!("clearAllHistory failed: {e}");
+            let _ = env.throw_new("java/lang/IllegalStateException", e);
+            JNI_FALSE
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,9 +680,79 @@ mod tests {
         assert!(bridge.start_listening().is_err());
         assert!(bridge.stop_and_transcribe().is_err());
         assert!(bridge.retry_last().is_err());
+        assert!(bridge.retry_session("sess-1").is_err());
+        assert!(bridge.get_history_json().is_err());
+        assert!(bridge.delete_history_record("sess-1").is_err());
+        assert!(bridge.clear_all_history().is_err());
         assert!(bridge.purge_cache().is_err());
         assert!(!bridge.is_listening());
         assert!(bridge.cancel_listening().is_ok());
+    }
+
+    #[test]
+    fn test_bridge_core_history_and_retry_session() {
+        let temp_dir = tempdir().expect("tempdir");
+        let bridge = AndroidBridgeCore::new();
+
+        // 1. Initial engine with failing recognizer
+        let fake_rec_err = Arc::new(FakeSpeechRecognizer::with_error("API Down"));
+        bridge
+            .init_engine("test_key", temp_dir.path(), Some(fake_rec_err))
+            .expect("init engine fail");
+
+        bridge.start_listening().expect("start");
+        bridge.write_audio_samples(&[50i16; 16000]);
+        let res = bridge.stop_and_transcribe();
+        assert!(res.is_err());
+
+        // 2. Query history via JSON
+        let history_json = bridge.get_history_json().expect("get history json");
+        assert!(history_json.contains("\"failed\""));
+        assert!(history_json.contains("API Down"));
+
+        let records: Vec<crate::storage::TranscriptRecord> =
+            serde_json::from_str(&history_json).expect("parse json");
+        assert_eq!(records.len(), 1);
+        let session_id = records[0].id.clone();
+
+        // 3. Re-init engine with successful recognizer using same persistent cache_dir
+        bridge.destroy_engine();
+        let success_text = "Phục hồi phiên âm thành công qua JNI Bridge!";
+        let fake_rec_ok = Arc::new(FakeSpeechRecognizer::with_canned_text(success_text));
+        bridge
+            .init_engine("test_key", temp_dir.path(), Some(fake_rec_ok))
+            .expect("init engine ok");
+
+        // History still loaded from persistent disk cache
+        let hist_reloaded = bridge.get_history_json().expect("history json");
+        assert!(hist_reloaded.contains(&session_id));
+
+        // 4. Retry specific session
+        let retried = bridge.retry_session(&session_id).expect("retry session");
+        assert_eq!(retried, success_text);
+
+        // 5. History JSON now shows success in-place
+        let hist_updated = bridge.get_history_json().expect("updated history");
+        let updated_records: Vec<crate::storage::TranscriptRecord> =
+            serde_json::from_str(&hist_updated).expect("parse json");
+        assert_eq!(updated_records.len(), 1);
+        assert_eq!(updated_records[0].id, session_id);
+        assert_eq!(
+            updated_records[0].status,
+            crate::storage::TranscriptionStatus::Success
+        );
+        assert_eq!(updated_records[0].transcript_text, success_text);
+
+        // 6. Delete record
+        let deleted = bridge
+            .delete_history_record(&session_id)
+            .expect("delete record");
+        assert!(deleted);
+        let hist_after_del = bridge.get_history_json().expect("history after del");
+        assert_eq!(hist_after_del, "[]");
+
+        // 7. Clear all history
+        assert!(bridge.clear_all_history().is_ok());
     }
 
     #[test]

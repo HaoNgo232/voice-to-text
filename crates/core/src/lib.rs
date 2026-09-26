@@ -21,6 +21,6 @@ pub use recognizer::{
 };
 pub use storage::{
     spawn_retention_worker, AudioBufferStorage, CacheStats, PurgeStats, StorageManager,
-    TranscriptRecord, TranscriptionHistoryStore, DEFAULT_RETENTION_INTERVAL,
+    TranscriptRecord, TranscriptionHistoryStore, TranscriptionStatus, DEFAULT_RETENTION_INTERVAL,
     DEFAULT_RETENTION_MAX_AGE,
 };

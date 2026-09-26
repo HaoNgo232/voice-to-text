@@ -6,6 +6,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::StorageError;
 
+/// Status of a transcription session in history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranscriptionStatus {
+    Success,
+    Failed { error_message: String },
+}
+
+fn default_status_success() -> TranscriptionStatus {
+    TranscriptionStatus::Success
+}
+
 /// A single persistent transcript record in history.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptRecord {
@@ -15,6 +27,8 @@ pub struct TranscriptRecord {
     pub transcript_text: String,
     /// Path to local cached audio file if it exists, or None if expired / purged.
     pub audio_file_path: Option<PathBuf>,
+    #[serde(default = "default_status_success")]
+    pub status: TranscriptionStatus,
 }
 
 impl TranscriptRecord {
@@ -30,6 +44,25 @@ impl TranscriptRecord {
             duration_sec,
             transcript_text: transcript_text.into(),
             audio_file_path,
+            status: TranscriptionStatus::Success,
+        }
+    }
+
+    pub fn new_failed(
+        id: impl Into<String>,
+        duration_sec: f32,
+        error_message: impl Into<String>,
+        audio_file_path: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            timestamp: Utc::now(),
+            duration_sec,
+            transcript_text: String::new(),
+            audio_file_path,
+            status: TranscriptionStatus::Failed {
+                error_message: error_message.into(),
+            },
         }
     }
 }
@@ -73,9 +106,36 @@ impl TranscriptionHistoryStore {
         })
     }
 
-    /// Appends a new transcript record and persists the updated history to disk.
+    /// Appends or updates a transcript record and persists the updated history to disk.
     pub fn add_record(&mut self, record: TranscriptRecord) -> Result<(), StorageError> {
-        self.records.push(record);
+        if let Some(existing) = self.records.iter_mut().find(|r| r.id == record.id) {
+            *existing = record;
+        } else {
+            self.records.push(record);
+        }
+        self.save()?;
+        Ok(())
+    }
+
+    /// Updates an existing transcript record to success with the provided transcript text.
+    pub fn update_record_success(
+        &mut self,
+        id: &str,
+        transcript_text: &str,
+    ) -> Result<bool, StorageError> {
+        if let Some(record) = self.records.iter_mut().find(|r| r.id == id) {
+            record.status = TranscriptionStatus::Success;
+            record.transcript_text = transcript_text.to_string();
+            self.save()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Clears all transcript records from the store and persists the empty list.
+    pub fn clear_all(&mut self) -> Result<(), StorageError> {
+        self.records.clear();
         self.save()?;
         Ok(())
     }
@@ -184,5 +244,94 @@ mod tests {
         let third = TranscriptionHistoryStore::new(&history_file).expect("reload third");
         assert_eq!(third.records()[0].audio_file_path, None);
         assert_eq!(third.records()[0].transcript_text, "Xin chào các bạn");
+    }
+
+    #[test]
+    fn test_transcription_status_serialization_and_backwards_compat() {
+        // 1. Serialization roundtrip for Failed status
+        let failed_record = TranscriptRecord::new_failed(
+            "sess-fail",
+            3.2,
+            "Groq API 503 Service Unavailable",
+            Some(PathBuf::from("/tmp/buffer.wav")),
+        );
+        let json = serde_json::to_string(&failed_record).expect("serialize failed");
+        assert!(json.contains("\"failed\""));
+        assert!(json.contains("Groq API 503 Service Unavailable"));
+
+        let deserialized: TranscriptRecord =
+            serde_json::from_str(&json).expect("deserialize failed");
+        assert_eq!(deserialized.id, "sess-fail");
+        assert_eq!(
+            deserialized.status,
+            TranscriptionStatus::Failed {
+                error_message: "Groq API 503 Service Unavailable".to_string()
+            }
+        );
+
+        // 2. Backwards compatibility: JSON without status field must deserialize as Success
+        let legacy_json = r#"{
+            "id": "sess-legacy",
+            "timestamp": "2026-09-26T10:00:00Z",
+            "duration_sec": 1.5,
+            "transcript_text": "Legacy transcript",
+            "audio_file_path": null
+        }"#;
+        let legacy_record: TranscriptRecord =
+            serde_json::from_str(legacy_json).expect("deserialize legacy");
+        assert_eq!(legacy_record.id, "sess-legacy");
+        assert_eq!(legacy_record.status, TranscriptionStatus::Success);
+    }
+
+    #[test]
+    fn test_history_store_failed_record_and_update_success_and_clear_all() {
+        let dir = tempdir().expect("tempdir");
+        let history_file = dir.path().join("history.json");
+        let mut store = TranscriptionHistoryStore::new(&history_file).expect("new store");
+
+        // Add failed record
+        let record = TranscriptRecord::new_failed(
+            "sess-1",
+            2.0,
+            "Network timeout",
+            Some(PathBuf::from("/tmp/sess-1.wav")),
+        );
+        store.add_record(record).expect("add failed record");
+
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(
+            store.records()[0].status,
+            TranscriptionStatus::Failed {
+                error_message: "Network timeout".to_string()
+            }
+        );
+        assert_eq!(store.records()[0].transcript_text, "");
+
+        // Update record to success in place
+        let updated = store
+            .update_record_success("sess-1", "Văn bản đã nhận diện lại thành công")
+            .expect("update record");
+        assert!(updated);
+        assert_eq!(store.records().len(), 1);
+        assert_eq!(store.records()[0].status, TranscriptionStatus::Success);
+        assert_eq!(
+            store.records()[0].transcript_text,
+            "Văn bản đã nhận diện lại thành công"
+        );
+
+        // Reload to verify persistence of update
+        let reloaded = TranscriptionHistoryStore::new(&history_file).expect("reload");
+        assert_eq!(reloaded.records().len(), 1);
+        assert_eq!(reloaded.records()[0].status, TranscriptionStatus::Success);
+        assert_eq!(
+            reloaded.records()[0].transcript_text,
+            "Văn bản đã nhận diện lại thành công"
+        );
+
+        // Clear all
+        store.clear_all().expect("clear all");
+        assert_eq!(store.records().len(), 0);
+        let empty_reloaded = TranscriptionHistoryStore::new(&history_file).expect("reload empty");
+        assert_eq!(empty_reloaded.records().len(), 0);
     }
 }
