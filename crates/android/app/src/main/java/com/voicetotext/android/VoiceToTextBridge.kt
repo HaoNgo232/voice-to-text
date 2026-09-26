@@ -101,4 +101,34 @@ object VoiceToTextBridge {
      */
     @JvmStatic
     external fun destroyEngine()
+
+    /**
+     * Returns all past transcription history records formatted as a JSON string.
+     * @return JSON string of history records, or null on error.
+     */
+    @JvmStatic
+    external fun getHistoryJson(): String?
+
+    /**
+     * Retries transcribing a specific past session by ID without re-speaking.
+     * @param sessionId Session ID to re-transcribe.
+     * @return Transcribed text or throws/returns null on error.
+     */
+    @JvmStatic
+    external fun retrySession(sessionId: String): String?
+
+    /**
+     * Deletes a specific history record and its associated cached audio file.
+     * @param sessionId Session ID to delete.
+     * @return true if deleted, false if not found.
+     */
+    @JvmStatic
+    external fun deleteHistoryRecord(sessionId: String): Boolean
+
+    /**
+     * Clears all transcription history records and deletes associated cached audio files.
+     * @return true if cleared successfully.
+     */
+    @JvmStatic
+    external fun clearAllHistory(): Boolean
 }

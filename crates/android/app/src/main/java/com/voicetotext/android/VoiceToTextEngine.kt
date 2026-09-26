@@ -22,6 +22,10 @@ interface NativeBridgeDelegate {
     fun destroyEngine() {
         VoiceToTextBridge.destroyEngine()
     }
+    fun getHistoryJson(): String? = VoiceToTextBridge.getHistoryJson()
+    fun retrySession(sessionId: String): String? = VoiceToTextBridge.retrySession(sessionId)
+    fun deleteHistoryRecord(sessionId: String): Boolean = VoiceToTextBridge.deleteHistoryRecord(sessionId)
+    fun clearAllHistory(): Boolean = VoiceToTextBridge.clearAllHistory()
 }
 
 /**
@@ -114,6 +118,47 @@ class VoiceToTextEngine(
     }
 
     /**
+     * Retrieves all past transcription history records parsed into domain models.
+     */
+    suspend fun getHistory(): Result<List<TranscriptionHistoryItem>> = withContext(ioDispatcher) {
+        runCatching {
+            check(isInitialized) { "Engine chưa được khởi tạo" }
+            val json = bridge.getHistoryJson() ?: return@runCatching emptyList()
+            TranscriptionHistoryItem.parseHistoryJson(json)
+        }
+    }
+
+    /**
+     * Retries transcribing a specific past session by ID using preserved audio buffer.
+     */
+    suspend fun retrySession(sessionId: String): Result<String> = withContext(ioDispatcher) {
+        runCatching {
+            check(isInitialized) { "Engine chưa được khởi tạo" }
+            bridge.retrySession(sessionId) ?: error("Không thể nhận diện lại phiên $sessionId")
+        }
+    }
+
+    /**
+     * Deletes a specific history record and its associated audio file.
+     */
+    suspend fun deleteHistoryRecord(sessionId: String): Result<Boolean> = withContext(ioDispatcher) {
+        runCatching {
+            check(isInitialized) { "Engine chưa được khởi tạo" }
+            bridge.deleteHistoryRecord(sessionId)
+        }
+    }
+
+    /**
+     * Clears all transcription history records and deletes associated cached audio files.
+     */
+    suspend fun clearAllHistory(): Result<Boolean> = withContext(ioDispatcher) {
+        runCatching {
+            check(isInitialized) { "Engine chưa được khởi tạo" }
+            bridge.clearAllHistory()
+        }
+    }
+
+    /**
      * Shuts down and releases the native engine resources.
      */
     fun destroy() {
@@ -123,3 +168,4 @@ class VoiceToTextEngine(
         isInitialized = false
     }
 }
+

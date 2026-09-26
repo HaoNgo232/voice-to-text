@@ -32,6 +32,10 @@ class VoiceToTextEngineTest {
         var shouldFailTranscribe = false
         var shouldFailRetry = false
         var cachePurged = false
+        var mockHistoryJson: String? = """[{"id":"s1","timestamp":"2026-09-26T10:00:00Z","duration_sec":1.0,"transcript_text":"A","audio_file_path":null,"status":"success"}]"""
+        var retriedSessionId: String? = null
+        var deletedSessionId: String? = null
+        var historyCleared = false
 
         override fun initEngine(apiKey: String, cacheDir: String): Boolean {
             initialized = true
@@ -83,6 +87,24 @@ class VoiceToTextEngineTest {
             initialized = false
             listening = false
             writtenBytes.clear()
+        }
+
+        override fun getHistoryJson(): String? = mockHistoryJson
+
+        override fun retrySession(sessionId: String): String? {
+            retriedSessionId = sessionId
+            if (shouldFailRetry) return null
+            return mockTranscript
+        }
+
+        override fun deleteHistoryRecord(sessionId: String): Boolean {
+            deletedSessionId = sessionId
+            return true
+        }
+
+        override fun clearAllHistory(): Boolean {
+            historyCleared = true
+            return true
         }
     }
 
@@ -188,4 +210,42 @@ class VoiceToTextEngineTest {
         assertTrue(secondStart.exceptionOrNull() is IllegalStateException)
         assertEquals("Dictation session is already recording", secondStart.exceptionOrNull()?.message)
     }
+
+    @Test
+    fun testGetHistory() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        val historyResult = engine.getHistory()
+        assertTrue(historyResult.isSuccess)
+        val items = historyResult.getOrNull()
+        assertEquals(1, items?.size)
+        assertEquals("s1", items?.get(0)?.id)
+    }
+
+    @Test
+    fun testRetrySession() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        val retryResult = engine.retrySession("s1")
+        assertTrue(retryResult.isSuccess)
+        assertEquals("Xin chào Việt Nam!", retryResult.getOrNull())
+        assertEquals("s1", mockBridge.retriedSessionId)
+    }
+
+    @Test
+    fun testDeleteHistoryRecord() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        val deleteResult = engine.deleteHistoryRecord("s1")
+        assertTrue(deleteResult.isSuccess)
+        assertEquals(true, deleteResult.getOrNull())
+        assertEquals("s1", mockBridge.deletedSessionId)
+    }
+
+    @Test
+    fun testClearAllHistory() = runTest(testDispatcher) {
+        engine.initialize("test_key", tempDir)
+        val clearResult = engine.clearAllHistory()
+        assertTrue(clearResult.isSuccess)
+        assertEquals(true, clearResult.getOrNull())
+        assertTrue(mockBridge.historyCleared)
+    }
 }
+

@@ -5,9 +5,9 @@ Connect Android Kotlin layer to the Rust core history APIs through `VoiceToTextB
 
 **Blocked by:** 01-persistent-transcription-status-and-session-retry
 
-**Status:** ready-for-agent
+**Status:** closed
 
-- [ ] `VoiceToTextBridge` external JNI methods declared for history operations.
-- [ ] `VoiceToTextEngine` provides coroutine-safe wrappers with error handling.
-- [ ] Data classes defined for history items and status representations.
-- [ ] Unit tests verify JSON parsing, status deserialization, and filter logic.
+- [x] `VoiceToTextBridge` external JNI methods declared for history operations.
+- [x] `VoiceToTextEngine` provides coroutine-safe wrappers with error handling.
+- [x] Data classes defined for history items and status representations.
+- [x] Unit tests verify JSON parsing, status deserialization, and filter logic.
