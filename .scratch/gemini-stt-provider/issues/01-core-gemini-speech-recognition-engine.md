@@ -5,7 +5,7 @@ Enable speech recognition through Google Gemini (`gemini-3.8-flash` and `gemini-
 
 **Blocked by:** None (can start immediately)
 
-**Status:** closed
+**Status:** resolved
 
 - [x] `GeminiFlashAdapter` implements the `SpeechRecognizer` trait in `crates/core/src/recognizer/gemini.rs`
 - [x] Supports both `gemini-3.8-flash` (default) and `gemini-3.5-flash-lite` models

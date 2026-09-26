@@ -1,10 +1,11 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use reqwest::{Client, ClientBuilder};
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 use super::traits::SpeechRecognizer;
+use super::util::{build_stt_http_client, format_reqwest_error};
 use crate::audio::AudioBuffer;
 use crate::error::RecognizerError;
 
@@ -18,9 +19,6 @@ pub const DEFAULT_GEMINI_SYSTEM_INSTRUCTION: &str =
      giữ nguyên các thuật ngữ kỹ thuật tiếng Anh (software, code, AI, UI...). \
      Tuyệt đối không thêm lời chào, bình luận, giải thích, định dạng markdown, hoặc bất kỳ nội dung nào khác ngoài văn bản được nói.";
 
-pub const DEFAULT_GEMINI_USER_PROMPT: &str =
-    "Chuyển tệp âm thanh đính kèm thành văn bản nguyên văn.";
-
 /// Connection timeout for establishing a TCP connection to Gemini API.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -29,46 +27,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// TCP keep-alive interval to prevent idle connection drops.
 const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
-
-/// Formats a reqwest::Error including the full underlying causal chain.
-fn format_reqwest_error(e: &reqwest::Error) -> String {
-    let mut msg = e.to_string();
-    let mut source = std::error::Error::source(e);
-    while let Some(s) = source {
-        msg.push_str(&format!(": {s}"));
-        source = std::error::Error::source(s);
-    }
-    msg
-}
-
-/// Builds a resilient HTTP client for Gemini API communication.
-fn build_gemini_client(config: &GeminiConfig) -> Client {
-    #[allow(unused_mut)]
-    let mut builder = ClientBuilder::new();
-
-    #[cfg(target_os = "android")]
-    {
-        builder = builder
-            .pool_idle_timeout(Some(Duration::from_secs(60)))
-            .pool_max_idle_per_host(2);
-    }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        builder = builder
-            .http1_only()
-            .pool_idle_timeout(Some(Duration::from_secs(10)))
-            .pool_max_idle_per_host(0);
-    }
-
-    builder
-        .tcp_nodelay(true)
-        .connect_timeout(config.connect_timeout)
-        .timeout(config.request_timeout)
-        .tcp_keepalive(config.tcp_keepalive)
-        .build()
-        .expect("failed to build Gemini HTTP client")
-}
 
 /// Configuration for Google Gemini Speech Recognition API.
 #[derive(Debug, Clone)]
@@ -92,7 +50,7 @@ impl GeminiConfig {
             model: DEFAULT_GEMINI_MODEL.to_string(),
             base_url: DEFAULT_GEMINI_BASE_URL.to_string(),
             system_instruction: Some(DEFAULT_GEMINI_SYSTEM_INSTRUCTION.to_string()),
-            user_prompt: Some(DEFAULT_GEMINI_USER_PROMPT.to_string()),
+            user_prompt: None,
             temperature: Some(0.0),
             connect_timeout: CONNECT_TIMEOUT,
             request_timeout: REQUEST_TIMEOUT,
@@ -216,6 +174,7 @@ pub struct GeminiSafetySetting {
 }
 
 /// Returns safety settings that disable safety filters across all harm categories
+/// specified in the architecture spec (HARASSMENT, HATE_SPEECH, SEXUALLY_EXPLICIT, DANGEROUS_CONTENT)
 /// to prevent false-positive drops on speech recognition transcription.
 pub fn default_gemini_safety_settings() -> Vec<GeminiSafetySetting> {
     vec![
@@ -233,10 +192,6 @@ pub fn default_gemini_safety_settings() -> Vec<GeminiSafetySetting> {
         },
         GeminiSafetySetting {
             category: "HARM_CATEGORY_DANGEROUS_CONTENT".to_string(),
-            threshold: "BLOCK_NONE".to_string(),
-        },
-        GeminiSafetySetting {
-            category: "HARM_CATEGORY_CIVIC_INTEGRITY".to_string(),
             threshold: "BLOCK_NONE".to_string(),
         },
     ]
@@ -335,7 +290,11 @@ pub struct GeminiFlashAdapter {
 
 impl GeminiFlashAdapter {
     pub fn new(config: GeminiConfig) -> Self {
-        let client = build_gemini_client(&config);
+        let client = build_stt_http_client(
+            config.connect_timeout,
+            config.request_timeout,
+            config.tcp_keepalive,
+        );
         Self { config, client }
     }
 
@@ -446,24 +405,7 @@ impl GeminiFlashAdapter {
             return Err(RecognizerError::ApiKeyMissing);
         }
 
-        #[cfg(test)]
-        if trimmed == "mock_valid_key" || trimmed == "test_valid_key" {
-            return Ok(true);
-        }
-
-        #[allow(unused_mut)]
-        let mut builder = ClientBuilder::new();
-        #[cfg(not(target_os = "android"))]
-        {
-            builder = builder.http1_only();
-        }
-
-        let client = builder
-            .tcp_nodelay(true)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| RecognizerError::HttpError(format_reqwest_error(&e)))?;
+        let client = build_stt_http_client(CONNECT_TIMEOUT, Duration::from_secs(10), TCP_KEEPALIVE);
 
         let url = format!("{}/models?key={}", base_url.trim_end_matches('/'), trimmed);
 
@@ -507,85 +449,52 @@ impl SpeechRecognizer for GeminiFlashAdapter {
 
         let url = self.config.generate_content_url();
 
-        // Adaptive per-attempt timeout: generous baseline (25s + 0.5s per audio second, clamped between 25s and 60s).
+        // Adaptive timeout: generous baseline (25s + 0.5s per audio second, clamped between 25s and 60s).
         let attempt_timeout =
             Duration::from_secs((25.0 + (audio.duration_seconds() * 0.5)).clamp(25.0, 60.0) as u64);
 
-        let mut attempts = 0;
-        let max_attempts = 2;
-        let mut active_client = self.client.clone();
+        let req = self
+            .client
+            .post(&url)
+            .header("x-goog-api-key", &self.config.api_key)
+            .json(&request_payload);
 
-        let response = loop {
-            attempts += 1;
-            let t_attempt_start = std::time::Instant::now();
-            let req = active_client
-                .post(&url)
-                .header("x-goog-api-key", &self.config.api_key)
-                .json(&request_payload);
+        crate::android::log_info(
+            "GeminiSTT",
+            &format!("Dispatching request (timeout={attempt_timeout:?})"),
+        );
 
-            crate::android::log_info(
-                "GeminiSTT",
-                &format!(
-                    "Dispatching Attempt {attempts}/{max_attempts} (timeout={attempt_timeout:?})"
-                ),
-            );
-
-            match tokio::time::timeout(attempt_timeout, req.send()).await {
-                Ok(Ok(resp)) => {
-                    crate::android::log_info(
-                        "GeminiSTT",
-                        &format!(
-                            "Attempt {attempts} received response headers in {:.2?} (status={})",
-                            t_attempt_start.elapsed(),
-                            resp.status()
-                        ),
-                    );
-                    break resp;
-                }
-                Ok(Err(e)) if attempts < max_attempts => {
-                    let err_str = format_reqwest_error(&e);
-                    crate::android::log_warn(
-                        "GeminiSTT",
-                        &format!(
-                            "Attempt {attempts} failed in {:.2?} ({}), recreating fresh client and retrying in 200ms...",
-                            t_attempt_start.elapsed(),
-                            err_str
-                        ),
-                    );
-                    active_client = build_gemini_client(&self.config);
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-                Ok(Err(e)) => {
-                    let err_str = format_reqwest_error(&e);
-                    crate::android::log_error(
-                        "GeminiSTT",
-                        &format!(
-                            "Final Attempt {attempts} failed in {:.2?}: {}",
-                            t_attempt_start.elapsed(),
-                            err_str
-                        ),
-                    );
-                    return Err(RecognizerError::HttpError(err_str));
-                }
-                Err(_) if attempts < max_attempts => {
-                    crate::android::log_warn(
-                        "GeminiSTT",
-                        &format!(
-                            "Attempt {attempts} timed out after {attempt_timeout:?}, recreating fresh client and retrying in 200ms..."
-                        ),
-                    );
-                    active_client = build_gemini_client(&self.config);
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-                Err(_) => {
-                    crate::android::log_error(
-                        "GeminiSTT",
-                        &format!("Final Attempt {attempts} timed out after {attempt_timeout:?}"),
-                    );
-                    return Err(RecognizerError::HttpError(format!(
-                        "Transcription request timed out after {attempt_timeout:?}"
-                    )));
-                }
+        let response = match tokio::time::timeout(attempt_timeout, req.send()).await {
+            Ok(Ok(resp)) => {
+                crate::android::log_info(
+                    "GeminiSTT",
+                    &format!(
+                        "Received response headers in {:.2?} (status={})",
+                        t_start.elapsed(),
+                        resp.status()
+                    ),
+                );
+                resp
+            }
+            Ok(Err(e)) => {
+                let err_str = format_reqwest_error(&e);
+                crate::android::log_error(
+                    "GeminiSTT",
+                    &format!(
+                        "Transcription request failed in {:.2?}: {err_str}",
+                        t_start.elapsed()
+                    ),
+                );
+                return Err(RecognizerError::HttpError(err_str));
+            }
+            Err(_) => {
+                crate::android::log_error(
+                    "GeminiSTT",
+                    &format!("Transcription request timed out after {attempt_timeout:?}"),
+                );
+                return Err(RecognizerError::HttpError(format!(
+                    "Transcription request timed out after {attempt_timeout:?}"
+                )));
             }
         };
 
@@ -607,7 +516,7 @@ impl SpeechRecognizer for GeminiFlashAdapter {
         if let Some(ref feedback) = parsed.prompt_feedback {
             if let Some(ref reason) = feedback.block_reason {
                 return Err(RecognizerError::ApiError {
-                    status: 200,
+                    status: 400,
                     message: format!("Gemini prompt blocked: {reason}"),
                 });
             }
@@ -623,7 +532,7 @@ impl SpeechRecognizer for GeminiFlashAdapter {
         if let Some(ref reason) = first_candidate.finish_reason {
             if reason == "SAFETY" {
                 return Err(RecognizerError::ApiError {
-                    status: 200,
+                    status: 400,
                     message: "Gemini candidate blocked by safety filter".to_string(),
                 });
             }
@@ -674,6 +583,7 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta"
         );
         assert_eq!(config.temperature, Some(0.0));
+        assert!(config.user_prompt.is_none());
         assert!(config.system_instruction.is_some());
         assert!(config
             .system_instruction
@@ -738,11 +648,11 @@ mod tests {
             .expect("system instruction present");
         assert!(sys.parts[0].text.as_ref().unwrap().contains("nguyên văn"));
 
-        // Verify contents
+        // Verify contents - only audio inline data when no user_prompt is configured
         assert_eq!(req.contents.len(), 1);
         let content = &req.contents[0];
         assert_eq!(content.role, Some("user".to_string()));
-        assert_eq!(content.parts.len(), 2);
+        assert_eq!(content.parts.len(), 1);
 
         // First part is inline Ogg Opus audio
         let audio_part = &content.parts[0];
@@ -756,10 +666,6 @@ mod tests {
             .unwrap();
         assert_eq!(&raw_opus[..4], b"OggS");
 
-        // Second part is user prompt text
-        let prompt_part = &content.parts[1];
-        assert!(prompt_part.text.as_ref().unwrap().contains("âm thanh"));
-
         // Verify generationConfig
         let gen_cfg = req
             .generation_config
@@ -767,12 +673,12 @@ mod tests {
             .expect("generationConfig present");
         assert_eq!(gen_cfg.temperature, Some(0.0));
 
-        // Verify safetySettings
+        // Verify safetySettings - 4 spec harm categories
         let safety = req
             .safety_settings
             .as_ref()
             .expect("safetySettings present");
-        assert_eq!(safety.len(), 5);
+        assert_eq!(safety.len(), 4);
         for s in safety {
             assert_eq!(s.threshold, "BLOCK_NONE");
         }
@@ -785,6 +691,22 @@ mod tests {
         assert!(serialized.contains("\"generationConfig\":{\"temperature\":0.0}"));
         assert!(serialized.contains("\"safetySettings\""));
         assert!(serialized.contains("\"threshold\":\"BLOCK_NONE\""));
+    }
+
+    #[test]
+    fn test_prepare_request_with_optional_user_prompt() {
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let buf = AudioBuffer::new(16000, 1, samples);
+
+        let config = GeminiConfig::new("test_key").with_user_prompt("Custom prompt");
+        let adapter = GeminiFlashAdapter::new(config);
+        let req = adapter.prepare_request(&buf).expect("request prep");
+
+        assert_eq!(req.contents[0].parts.len(), 2);
+        assert_eq!(
+            req.contents[0].parts[1].text.as_deref(),
+            Some("Custom prompt")
+        );
     }
 
     #[test]
@@ -837,6 +759,26 @@ mod tests {
             text.trim(),
             "Xin chào các bạn, đây là hệ thống nhận diện giọng nói."
         );
+    }
+
+    #[test]
+    fn test_parse_empty_candidates_deserialization() {
+        let json_empty_candidates = r#"{"candidates": []}"#;
+        let parsed: GeminiGenerateContentResponse =
+            serde_json::from_str(json_empty_candidates).expect("valid parse");
+        assert!(parsed.candidates.is_empty());
+
+        let json_no_parts =
+            r#"{"candidates": [{"content": {"parts": []}, "finishReason": "STOP"}]}"#;
+        let parsed2: GeminiGenerateContentResponse =
+            serde_json::from_str(json_no_parts).expect("valid parse");
+        assert_eq!(parsed2.candidates.len(), 1);
+        assert!(parsed2.candidates[0]
+            .content
+            .as_ref()
+            .unwrap()
+            .parts
+            .is_empty());
     }
 
     #[test]
@@ -897,15 +839,6 @@ mod tests {
     async fn test_connection_empty_key_fails() {
         let res = GeminiFlashAdapter::test_connection("   ").await;
         assert!(matches!(res, Err(RecognizerError::ApiKeyMissing)));
-    }
-
-    #[tokio::test]
-    async fn test_connection_mock_key_succeeds() {
-        let res = GeminiFlashAdapter::test_connection("test_valid_key").await;
-        assert!(res.unwrap());
-
-        let res2 = GeminiFlashAdapter::test_connection("mock_valid_key").await;
-        assert!(res2.unwrap());
     }
 
     async fn read_http_request(socket: &mut tokio::net::TcpStream) -> String {
@@ -1031,6 +964,74 @@ mod tests {
         assert!(req_str.contains("audio/ogg; codecs=opus"));
         assert!(req_str.contains("BLOCK_NONE"));
         assert!(req_str.contains("temperature\":0.0"));
+    }
+
+    #[tokio::test]
+    async fn test_gemini_transcribe_empty_candidates_returns_empty_string() {
+        let body = r#"{"candidates": []}"#;
+        let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
+
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let audio = AudioBuffer::new(16000, 1, samples);
+
+        let result = mock
+            .adapter
+            .transcribe(&audio)
+            .await
+            .expect("transcribe success");
+        assert_eq!(result, "");
+    }
+
+    #[tokio::test]
+    async fn test_gemini_transcribe_candidate_no_parts_returns_empty_string() {
+        let body = r#"{"candidates": [{"content": {"parts": []}, "finishReason": "STOP"}]}"#;
+        let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
+
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let audio = AudioBuffer::new(16000, 1, samples);
+
+        let result = mock
+            .adapter
+            .transcribe(&audio)
+            .await
+            .expect("transcribe success");
+        assert_eq!(result, "");
+    }
+
+    #[tokio::test]
+    async fn test_gemini_transcribe_safety_block_returns_api_error_400() {
+        let body = r#"{"candidates": [{"finishReason": "SAFETY"}]}"#;
+        let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
+
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let audio = AudioBuffer::new(16000, 1, samples);
+
+        let err = mock.adapter.transcribe(&audio).await.unwrap_err();
+        match err {
+            RecognizerError::ApiError { status, message } => {
+                assert_eq!(status, 400);
+                assert!(message.contains("blocked by safety filter"));
+            }
+            other => panic!("Expected ApiError 400, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_gemini_transcribe_prompt_feedback_block_returns_api_error_400() {
+        let body = r#"{"promptFeedback": {"blockReason": "SAFETY"}, "candidates": []}"#;
+        let mock = spawn_mock_gemini_server("custom_gemini_key", "200 OK", body).await;
+
+        let samples: Vec<i16> = (0..1600).map(|i| (i as i16) * 10).collect();
+        let audio = AudioBuffer::new(16000, 1, samples);
+
+        let err = mock.adapter.transcribe(&audio).await.unwrap_err();
+        match err {
+            RecognizerError::ApiError { status, message } => {
+                assert_eq!(status, 400);
+                assert!(message.contains("prompt blocked: SAFETY"));
+            }
+            other => panic!("Expected ApiError 400, got {other:?}"),
+        }
     }
 
     #[tokio::test]

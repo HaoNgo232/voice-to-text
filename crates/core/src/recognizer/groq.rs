@@ -37,31 +37,11 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// - **Desktop**: retains `.http1_only()` to prevent PPPoE flow-control stalls on Linux MTU 1492.
 /// - Explicit short timeouts and connection recycling prevent hanging on dead radio sockets.
 fn build_groq_client(config: &GroqConfig) -> Client {
-    #[allow(unused_mut)]
-    let mut builder = ClientBuilder::new();
-
-    #[cfg(target_os = "android")]
-    {
-        builder = builder
-            .pool_idle_timeout(Some(Duration::from_secs(60)))
-            .pool_max_idle_per_host(2);
-    }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        builder = builder
-            .http1_only()
-            .pool_idle_timeout(Some(Duration::from_secs(10)))
-            .pool_max_idle_per_host(0);
-    }
-
-    builder
-        .tcp_nodelay(true)
-        .connect_timeout(config.connect_timeout)
-        .timeout(config.request_timeout)
-        .tcp_keepalive(config.tcp_keepalive)
-        .build()
-        .expect("failed to build Groq HTTP client")
+    super::util::build_stt_http_client(
+        config.connect_timeout,
+        config.request_timeout,
+        config.tcp_keepalive,
+    )
 }
 
 /// Configuration for Groq Whisper Cloud API.
@@ -173,16 +153,7 @@ pub struct GroqWhisperAdapter {
     client: Client,
 }
 
-/// Formats a reqwest::Error including the full underlying causal chain.
-fn format_reqwest_error(e: &reqwest::Error) -> String {
-    let mut msg = e.to_string();
-    let mut source = std::error::Error::source(e);
-    while let Some(s) = source {
-        msg.push_str(&format!(": {s}"));
-        source = std::error::Error::source(s);
-    }
-    msg
-}
+use super::util::format_reqwest_error;
 
 impl GroqWhisperAdapter {
     pub fn new(config: GroqConfig) -> Self {
