@@ -5,9 +5,9 @@ Implement a safe, lifecycle-aware audio playback controller (`AudioPreviewPlayer
 
 **Blocked by:** 02-android-history-bridge-and-viewmodel
 
-**Status:** ready-for-agent
+**Status:** closed
 
-- [ ] `AudioPreviewPlayer` encapsulates `MediaPlayer` with lifecycle safety.
-- [ ] Supports play, pause, stop, and track completion callbacks.
-- [ ] Safely handles invalid or missing audio buffer files without crashing.
-- [ ] Unit/JVM tests verify state transitions and error handling.
+- [x] `AudioPreviewPlayer` encapsulates `MediaPlayer` with lifecycle safety.
+- [x] Supports play, pause, stop, and track completion callbacks.
+- [x] Safely handles invalid or missing audio buffer files without crashing.
+- [x] Unit/JVM tests verify state transitions and error handling.
