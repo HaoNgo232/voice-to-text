@@ -123,7 +123,8 @@ class VoiceToTextEngine(
     suspend fun getHistory(): Result<List<TranscriptionHistoryItem>> = withContext(ioDispatcher) {
         runCatching {
             check(isInitialized) { "Engine chưa được khởi tạo" }
-            val json = bridge.getHistoryJson() ?: return@runCatching emptyList()
+            val json = bridge.getHistoryJson()
+                ?: error("Không thể đọc lịch sử phiên âm từ native engine")
             TranscriptionHistoryItem.parseHistoryJson(json)
         }
     }
@@ -147,6 +148,11 @@ class VoiceToTextEngine(
             bridge.deleteHistoryRecord(sessionId)
         }
     }
+
+    /**
+     * Alias matching Ticket 02 spec for deleteHistoryRecord.
+     */
+    suspend fun deleteRecord(sessionId: String): Result<Boolean> = deleteHistoryRecord(sessionId)
 
     /**
      * Clears all transcription history records and deletes associated cached audio files.

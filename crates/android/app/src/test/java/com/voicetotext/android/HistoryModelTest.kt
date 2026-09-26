@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * Unit tests for [TranscriptionHistoryItem] JSON parsing,
- * status deserialization (Success, Failed, Legacy), and query/status filtering.
+ * status deserialization (Success, Failed, Legacy), formatting, and query/status filtering.
  */
 class HistoryModelTest {
 
@@ -39,7 +39,9 @@ class HistoryModelTest {
         assertTrue(item.isSuccess)
         assertFalse(item.isFailed)
         assertTrue(item.hasAudio)
-        assertEquals(HistoryStatus.Success, item.status)
+        assertEquals(TranscriptionStatus.Success, item.status)
+        assertEquals("00:03", item.formattedDuration)
+        assertTrue(item.formattedTimestamp.isNotBlank())
     }
 
     @Test
@@ -49,7 +51,7 @@ class HistoryModelTest {
                 {
                     "id": "session-fail-1",
                     "timestamp": "2026-09-26T10:05:00Z",
-                    "duration_sec": 2.1,
+                    "duration_sec": 65.2,
                     "transcript_text": "",
                     "audio_file_path": "/data/user/0/com.voicetotext.android/cache/session-fail.wav",
                     "status": {
@@ -67,14 +69,15 @@ class HistoryModelTest {
         val item = items[0]
         assertEquals("session-fail-1", item.id)
         assertEquals("2026-09-26T10:05:00Z", item.timestamp)
-        assertEquals(2.1f, item.durationSec, 0.001f)
+        assertEquals(65.2f, item.durationSec, 0.001f)
         assertEquals("", item.transcriptText)
         assertEquals("/data/user/0/com.voicetotext.android/cache/session-fail.wav", item.audioFilePath)
         assertFalse(item.isSuccess)
         assertTrue(item.isFailed)
         assertTrue(item.hasAudio)
+        assertEquals("01:05", item.formattedDuration)
 
-        val failedStatus = item.status as HistoryStatus.Failed
+        val failedStatus = item.status as TranscriptionStatus.Failed
         assertEquals("Groq STT 503 Service Unavailable", failedStatus.errorMessage)
     }
 
@@ -104,7 +107,28 @@ class HistoryModelTest {
         assertFalse(item.hasAudio)
         assertTrue(item.isSuccess)
         assertFalse(item.isFailed)
-        assertEquals(HistoryStatus.Success, item.status)
+        assertEquals(TranscriptionStatus.Success, item.status)
+    }
+
+    @Test
+    fun testParseInvalidStatusTreatedAsFailed() {
+        val json = """
+            [
+                {
+                    "id": "session-unknown-status",
+                    "timestamp": "2026-09-26T11:00:00Z",
+                    "duration_sec": 1.0,
+                    "transcript_text": "",
+                    "status": "unexpected_status_string"
+                }
+            ]
+        """.trimIndent()
+
+        val items = TranscriptionHistoryItem.parseHistoryJson(json)
+        assertEquals(1, items.size)
+        assertTrue(items[0].isFailed)
+        val status = items[0].status as TranscriptionStatus.Failed
+        assertTrue(status.errorMessage.contains("unexpected_status_string"))
     }
 
     @Test
@@ -125,7 +149,7 @@ class HistoryModelTest {
             durationSec = 2.0f,
             transcriptText = "Họp nhóm dự án giọng nói tiếng Việt",
             audioFilePath = "/path/1.wav",
-            status = HistoryStatus.Success
+            status = TranscriptionStatus.Success
         )
         val item2 = TranscriptionHistoryItem(
             id = "2",
@@ -133,7 +157,7 @@ class HistoryModelTest {
             durationSec = 3.5f,
             transcriptText = "Ghi chú tài liệu kiến trúc hệ thống",
             audioFilePath = "/path/2.wav",
-            status = HistoryStatus.Success
+            status = TranscriptionStatus.Success
         )
         val item3 = TranscriptionHistoryItem(
             id = "3",
@@ -141,7 +165,7 @@ class HistoryModelTest {
             durationSec = 1.2f,
             transcriptText = "",
             audioFilePath = "/path/3.wav",
-            status = HistoryStatus.Failed("Lỗi kết nối máy chủ Groq")
+            status = TranscriptionStatus.Failed("Lỗi kết nối máy chủ Groq")
         )
         val item4 = TranscriptionHistoryItem(
             id = "4",
@@ -149,7 +173,7 @@ class HistoryModelTest {
             durationSec = 4.0f,
             transcriptText = "",
             audioFilePath = null,
-            status = HistoryStatus.Failed("Quá hạn chờ mạng")
+            status = TranscriptionStatus.Failed("Quá hạn chờ mạng")
         )
 
         val allItems = listOf(item1, item2, item3, item4)
@@ -159,12 +183,12 @@ class HistoryModelTest {
         assertEquals(4, allResult.size)
 
         // 2. Filter SUCCESS only
-        val successOnly = allItems.filterHistory(filter = HistoryFilter.SUCCESS)
+        val successOnly = allItems.filterHistory(filter = TranscriptionFilter.SUCCESS)
         assertEquals(2, successOnly.size)
         assertTrue(successOnly.all { it.isSuccess })
 
         // 3. Filter FAILED only
-        val failedOnly = allItems.filterHistory(filter = HistoryFilter.FAILED)
+        val failedOnly = allItems.filterHistory(filter = TranscriptionFilter.FAILED)
         assertEquals(2, failedOnly.size)
         assertTrue(failedOnly.all { it.isFailed })
 
@@ -173,23 +197,13 @@ class HistoryModelTest {
         assertEquals(1, queryResult1.size)
         assertEquals("1", queryResult1[0].id)
 
-        // 5. Filter by text query in error message (case-insensitive)
+        // 5. Query matching should NOT match failure message per Spec
         val queryResult2 = allItems.filterHistory(query = "máy chủ groq")
-        assertEquals(1, queryResult2.size)
-        assertEquals("3", queryResult2[0].id)
+        assertEquals(0, queryResult2.size)
 
         // 6. Combined filter: SUCCESS + query matching item 2
-        val combinedSuccess = allItems.filterHistory(query = "kiến trúc", filter = HistoryFilter.SUCCESS)
+        val combinedSuccess = allItems.filterHistory(query = "kiến trúc", filter = TranscriptionFilter.SUCCESS)
         assertEquals(1, combinedSuccess.size)
         assertEquals("2", combinedSuccess[0].id)
-
-        // 7. Combined filter: SUCCESS + query matching item 3's error -> should be empty
-        val combinedMismatch = allItems.filterHistory(query = "máy chủ", filter = HistoryFilter.SUCCESS)
-        assertEquals(0, combinedMismatch.size)
-
-        // 8. Companion object wrapper helper
-        val companionResult = TranscriptionHistoryItem.filterHistory(allItems, query = "hệ thống")
-        assertEquals(1, companionResult.size)
-        assertEquals("2", companionResult[0].id)
     }
 }

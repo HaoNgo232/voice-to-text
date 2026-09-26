@@ -2,22 +2,26 @@ package com.voicetotext.android
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
- * Status of a transcription session record.
+ * Terminal status of a transcription session record matching CONTEXT.md ubiquitous language.
  */
-sealed class HistoryStatus {
-    object Success : HistoryStatus() {
+sealed class TranscriptionStatus {
+    data object Success : TranscriptionStatus() {
         override fun toString(): String = "Success"
     }
 
-    data class Failed(val errorMessage: String) : HistoryStatus()
+    data class Failed(val errorMessage: String) : TranscriptionStatus()
 }
 
 /**
  * Filter criteria for transcription history records.
  */
-enum class HistoryFilter {
+enum class TranscriptionFilter {
     ALL,
     SUCCESS,
     FAILED
@@ -32,19 +36,51 @@ data class TranscriptionHistoryItem(
     val durationSec: Float,
     val transcriptText: String,
     val audioFilePath: String?,
-    val status: HistoryStatus
+    val status: TranscriptionStatus
 ) {
-    val isSuccess: Boolean get() = status is HistoryStatus.Success
-    val isFailed: Boolean get() = status is HistoryStatus.Failed
+    val isSuccess: Boolean get() = status is TranscriptionStatus.Success
+    val isFailed: Boolean get() = status is TranscriptionStatus.Failed
     val hasAudio: Boolean get() = !audioFilePath.isNullOrBlank()
 
+    /**
+     * Human-readable timestamp formatted for Vietnamese UI display (e.g., "14:30 26/09/2026").
+     */
+    val formattedTimestamp: String
+        get() {
+            return try {
+                if (timestamp.contains("T")) {
+                    val instant = Instant.parse(timestamp)
+                    val zdt = instant.atZone(ZoneId.systemDefault())
+                    val formatter = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy", Locale.getDefault())
+                    zdt.format(formatter)
+                } else {
+                    timestamp
+                }
+            } catch (_: Exception) {
+                timestamp
+            }
+        }
+
+    /**
+     * Formatted recording duration (e.g., "00:05").
+     */
+    val formattedDuration: String
+        get() {
+            val totalSec = durationSec.toInt().coerceAtLeast(0)
+            val minutes = totalSec / 60
+            val seconds = totalSec % 60
+            return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+
     companion object {
+        private const val DEFAULT_ERROR_MESSAGE = "Lỗi phiên âm"
+
         /**
          * Parses a JSON string containing an array of transcript records serialized by Rust core.
          * Handles:
          * - Success status: {"status": "success", ...}
          * - Failed status: {"status": {"failed": {"error_message": "..."}}, ...}
-         * - Legacy records without status field (defaults to HistoryStatus.Success).
+         * - Legacy records without status field (defaults to TranscriptionStatus.Success).
          * - Null or empty audio file paths.
          * Returns an empty list if jsonStr is empty or malformed.
          */
@@ -86,67 +122,61 @@ data class TranscriptionHistoryItem(
             )
         }
 
-        private fun parseStatus(obj: JSONObject): HistoryStatus {
+        private fun parseStatus(obj: JSONObject): TranscriptionStatus {
+            // Per spec: only records lacking the status field default to Success for backwards compatibility.
             if (!obj.has("status") || obj.isNull("status")) {
-                return HistoryStatus.Success
+                return TranscriptionStatus.Success
             }
             val statusVal = obj.opt("status")
             return when (statusVal) {
                 is String -> {
                     if (statusVal.equals("success", ignoreCase = true)) {
-                        HistoryStatus.Success
+                        TranscriptionStatus.Success
                     } else if (statusVal.equals("failed", ignoreCase = true)) {
-                        HistoryStatus.Failed("Lỗi phiên âm")
+                        TranscriptionStatus.Failed(DEFAULT_ERROR_MESSAGE)
                     } else {
-                        HistoryStatus.Success
+                        TranscriptionStatus.Failed("Trạng thái không xác định: $statusVal")
                     }
                 }
                 is JSONObject -> {
                     val failedObj = statusVal.optJSONObject("failed")
                     if (failedObj != null) {
-                        val errMsg = failedObj.optString("error_message", "Lỗi phiên âm")
-                        HistoryStatus.Failed(errMsg)
+                        val errMsg = failedObj.optString("error_message", DEFAULT_ERROR_MESSAGE)
+                        TranscriptionStatus.Failed(errMsg)
                     } else if (statusVal.has("error_message")) {
-                        val errMsg = statusVal.optString("error_message", "Lỗi phiên âm")
-                        HistoryStatus.Failed(errMsg)
+                        val errMsg = statusVal.optString("error_message", DEFAULT_ERROR_MESSAGE)
+                        TranscriptionStatus.Failed(errMsg)
                     } else {
-                        HistoryStatus.Success
+                        TranscriptionStatus.Failed("Dữ liệu lỗi không hợp lệ")
                     }
                 }
-                else -> HistoryStatus.Success
+                else -> TranscriptionStatus.Failed("Định dạng trạng thái không hợp lệ")
             }
         }
-
-        /**
-         * Filters a list of history items by optional text query and status filter.
-         */
-        fun filterHistory(
-            items: List<TranscriptionHistoryItem>,
-            query: String? = null,
-            filter: HistoryFilter = HistoryFilter.ALL
-        ): List<TranscriptionHistoryItem> = items.filterHistory(query, filter)
     }
 }
 
 /**
  * Extension function to filter a list of history items by search query and status.
+ * Full-text search strictly tests transcripts per Spec line 16.
  */
 fun List<TranscriptionHistoryItem>.filterHistory(
     query: String? = null,
-    filter: HistoryFilter = HistoryFilter.ALL
+    filter: TranscriptionFilter = TranscriptionFilter.ALL
 ): List<TranscriptionHistoryItem> {
+    val cleanQuery = query?.trim()?.lowercase()
+    val isQueryBlank = cleanQuery.isNullOrBlank()
+
     return filter { item ->
         val matchesStatus = when (filter) {
-            HistoryFilter.ALL -> true
-            HistoryFilter.SUCCESS -> item.isSuccess
-            HistoryFilter.FAILED -> item.isFailed
+            TranscriptionFilter.ALL -> true
+            TranscriptionFilter.SUCCESS -> item.isSuccess
+            TranscriptionFilter.FAILED -> item.isFailed
         }
-        val matchesQuery = if (query.isNullOrBlank()) {
+        val matchesQuery = if (isQueryBlank) {
             true
         } else {
-            val q = query.trim().lowercase()
-            item.transcriptText.lowercase().contains(q) ||
-                (item.status as? HistoryStatus.Failed)?.errorMessage?.lowercase()?.contains(q) == true
+            item.transcriptText.lowercase().contains(cleanQuery!!)
         }
         matchesStatus && matchesQuery
     }
