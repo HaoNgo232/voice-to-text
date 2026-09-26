@@ -185,11 +185,6 @@ impl DictationEngine {
         match result {
             Ok(transcript) => {
                 self.storage.update_success(session_id, &transcript)?;
-
-                if let Some(ref injector) = self.injector {
-                    injector.inject(&transcript).await?;
-                }
-
                 Ok(transcript)
             }
             Err(err) => Err(DictationError::Recognizer(err)),
@@ -631,9 +626,8 @@ mod tests {
         assert_eq!(updated_history[0].status, TranscriptionStatus::Success);
         assert_eq!(updated_history[0].transcript_text, success_text);
 
-        // 7. Verify injector was called on retry
-        assert_eq!(injector.count(), 1);
-        assert_eq!(injector.last_injected().as_deref(), Some(success_text));
+        // 7. Verify injector was NOT called on retry_session (manual copy per user story)
+        assert_eq!(injector.count(), 0);
 
         // 8. Error guards
         let non_existent = engine.retry_session("non-existent-id").await;

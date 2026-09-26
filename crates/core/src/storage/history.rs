@@ -334,4 +334,46 @@ mod tests {
         let empty_reloaded = TranscriptionHistoryStore::new(&history_file).expect("reload empty");
         assert_eq!(empty_reloaded.records().len(), 0);
     }
+
+    #[test]
+    fn test_history_store_sync_audio_status_on_failed_record() {
+        let dir = tempdir().expect("tempdir");
+        let history_file = dir.path().join("history.json");
+        let dummy_audio = dir.path().join("failed_audio.wav");
+        fs::write(&dummy_audio, b"RIFF failed pcm").expect("write dummy audio");
+
+        let mut store = TranscriptionHistoryStore::new(&history_file).expect("new store");
+        let failed_record = TranscriptRecord::new_failed(
+            "sess-fail-sync",
+            1.8,
+            "Network unreachable",
+            Some(dummy_audio.clone()),
+        );
+        store.add_record(failed_record).expect("add record");
+
+        // Simulating 24h retention purging the audio file
+        fs::remove_file(&dummy_audio).expect("delete audio");
+
+        let invalidated = store.sync_audio_status().expect("sync audio status");
+        assert_eq!(invalidated, 1);
+
+        // Crucial: audio_file_path is None, but status: Failed and error message are permanently preserved
+        assert_eq!(store.records()[0].audio_file_path, None);
+        assert_eq!(
+            store.records()[0].status,
+            TranscriptionStatus::Failed {
+                error_message: "Network unreachable".to_string()
+            }
+        );
+
+        // Reload to verify persistence
+        let reloaded = TranscriptionHistoryStore::new(&history_file).expect("reload");
+        assert_eq!(reloaded.records()[0].audio_file_path, None);
+        assert_eq!(
+            reloaded.records()[0].status,
+            TranscriptionStatus::Failed {
+                error_message: "Network unreachable".to_string()
+            }
+        );
+    }
 }
