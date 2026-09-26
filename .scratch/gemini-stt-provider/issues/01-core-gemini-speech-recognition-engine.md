@@ -5,14 +5,14 @@ Enable speech recognition through Google Gemini (`gemini-3.8-flash` and `gemini-
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** closed
 
-- [ ] `GeminiFlashAdapter` implements the `SpeechRecognizer` trait in `crates/core/src/recognizer/gemini.rs`
-- [ ] Supports both `gemini-3.8-flash` (default) and `gemini-3.5-flash-lite` models
-- [ ] Encodes audio buffer into pure-Rust Ogg Opus base64 inline payload (`audio/ogg; codecs=opus`)
-- [ ] Configures strict verbatim system prompt, `temperature: 0.0`, and `BLOCK_NONE` safety settings across all harm categories
-- [ ] Correctly parses successful candidate text and returns trimmed transcription
-- [ ] Explicitly handles HTTP 429 (Rate Limit Exceeded) and HTTP 400/403 (Invalid Key) error responses
-- [ ] Implements lightweight `test_connection(api_key)` method querying models endpoint
-- [ ] Hermetic unit tests cover request serialization, response parsing, error responses, and mock connection testing
-- [ ] Registered and exported cleanly in `crates/core/src/recognizer/mod.rs`
+- [x] `GeminiFlashAdapter` implements the `SpeechRecognizer` trait in `crates/core/src/recognizer/gemini.rs`
+- [x] Supports both `gemini-3.8-flash` (default) and `gemini-3.5-flash-lite` models
+- [x] Encodes audio buffer into pure-Rust Ogg Opus base64 inline payload (`audio/ogg; codecs=opus`)
+- [x] Configures strict verbatim system prompt, `temperature: 0.0`, and `BLOCK_NONE` safety settings across all harm categories
+- [x] Correctly parses successful candidate text and returns trimmed transcription
+- [x] Explicitly handles HTTP 429 (Rate Limit Exceeded) and HTTP 400/403 (Invalid Key) error responses
+- [x] Implements lightweight `test_connection(api_key)` method querying models endpoint
+- [x] Hermetic unit tests cover request serialization, response parsing, error responses, and mock connection testing
+- [x] Registered and exported cleanly in `crates/core/src/recognizer/mod.rs`

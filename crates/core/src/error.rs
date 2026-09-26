@@ -30,7 +30,7 @@ pub enum AudioError {
 #[derive(Error, Debug)]
 pub enum RecognizerError {
     #[error(
-        "Groq API key is missing. Set GROQ_API_KEY environment variable or provide it in config."
+        "API key is missing. Set GROQ_API_KEY or GEMINI_API_KEY environment variable or provide it in config."
     )]
     ApiKeyMissing,
 
