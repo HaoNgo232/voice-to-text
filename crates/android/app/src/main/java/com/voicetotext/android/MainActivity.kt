@@ -111,15 +111,39 @@ class MainActivity : AppCompatActivity() {
         }
         layout.addView(subtitle)
 
-        val historyBtn = Button(this).apply {
-            text = "Lịch sử nhận diện giọng nói"
+        // History & Offline Retry Management Card (minimalist-ui)
+        val historyCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 12f, ImeUiHelper.COLOR_BORDER, 1)
+            setPadding(dp16, dp16, dp16, dp16)
+        }
+
+        val historyTitle = TextView(this).apply {
+            text = "Lịch sử phiên âm & Thử lại"
+            textSize = 16f
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            setPadding(0, 0, 0, (8 * density).toInt())
+        }
+        historyCard.addView(historyTitle)
+
+        val historySubtitle = TextView(this).apply {
+            text = "Xem lại các đoạn đã nói, sao chép hoặc thử lại khi gặp lỗi mạng."
+            textSize = 13f
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
+            setPadding(0, 0, 0, dp12)
+        }
+        historyCard.addView(historySubtitle)
+
+        val openHistoryBtn = Button(this).apply {
+            text = "Mở danh sách Lịch sử"
             background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 8f, ImeUiHelper.COLOR_BORDER, 1)
             setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, HistoryActivity::class.java))
             }
         }
-        layout.addView(historyBtn)
+        historyCard.addView(openHistoryBtn)
+        layout.addView(historyCard)
 
         val spacerHistory = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp16)

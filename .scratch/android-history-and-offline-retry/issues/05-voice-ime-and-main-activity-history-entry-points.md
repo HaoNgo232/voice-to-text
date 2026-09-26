@@ -9,9 +9,9 @@ Integrate entry points into `HistoryActivity`:
 
 **Blocked by:** 04-history-activity-management-screen
 
-**Status:** ready-for-agent
+**Status:** closed
 
-- [ ] History shortcut button added to `VoiceInputMethodService` top bar.
-- [ ] History management card added to `MainActivity`.
-- [ ] `HistoryActivity` declared in `AndroidManifest.xml`.
-- [ ] `bun run test` (or cargo test) and Android unit tests pass cleanly with 0 warnings.
+- [x] History shortcut button added to `VoiceInputMethodService` top bar.
+- [x] History management card added to `MainActivity`.
+- [x] `HistoryActivity` declared in `AndroidManifest.xml`.
+- [x] `bun run test` (or cargo test) and Android unit tests pass cleanly with 0 warnings.

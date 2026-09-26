@@ -66,6 +66,7 @@ open class VoiceInputMethodService : InputMethodService() {
     private var micButton: Button? = null
     internal var inlineRetryButton: Button? = null
     private var switchButton: Button? = null
+    internal var historyButton: Button? = null
     private var openSettingsButton: Button? = null
 
     private var timerJob: Job? = null
@@ -293,6 +294,35 @@ open class VoiceInputMethodService : InputMethodService() {
             visibility = View.INVISIBLE
         }
         topRow.addView(timerTextView)
+
+        // History shortcut button ("Lịch sử")
+        historyButton = Button(this).apply {
+            text = "Lịch sử"
+            textSize = 13f
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_SURFACE,
+                cornerRadiusDp = 8f,
+                strokeColor = ImeUiHelper.COLOR_BORDER,
+                strokeWidthDp = 1
+            )
+            setPadding(dp12, dp8, dp12, dp8)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = dp8
+            }
+            setOnClickListener {
+                requestHideSelf(0)
+                val intent = Intent(this@VoiceInputMethodService, HistoryActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(intent)
+            }
+        }
+        topRow.addView(historyButton)
 
         surfaceCard.addView(topRow)
 
