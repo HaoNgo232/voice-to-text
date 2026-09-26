@@ -29,8 +29,13 @@ The mechanism of inserting transcribed text directly into the focused input fiel
 _Avoid_: Auto-typing, paste action, text inputting
 
 **Transcription History**:
-The persistent local storage of past transcripts and audio references, subject to automatic cleanup to conserve storage space.
+The persistent local storage of past transcripts and audio references, recording both completed and failed dictation sessions with their Transcription Status to enable offline inspection and zero-respeaking retries.
 _Avoid_: Chat history, logs, voice log
+
+**Transcription Status**:
+The terminal state of a dictation session in history: either Success (with transcribed text) or Failed (with an error diagnostic and an Audio Buffer reference enabling deferred retry).
+_Avoid_: Task state, job status, log level
+
 
 **Android Voice IME**:
 The official Android InputMethodService client that replaces the soft keyboard for voice input and atomically commits text.
