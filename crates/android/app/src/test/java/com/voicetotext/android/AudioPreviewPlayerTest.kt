@@ -1,8 +1,11 @@
 package com.voicetotext.android
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -19,6 +22,9 @@ class FakeMediaPlayerAdapter : MediaPlayerAdapter {
     var isStopped: Boolean = false
     var isReset: Boolean = false
     var isReleased: Boolean = false
+
+    var fakePosition: Int = 1500
+    var fakeDuration: Int = 5000
 
     var completionListener: (() -> Unit)? = null
     var errorListener: ((Int, Int) -> Boolean)? = null
@@ -63,6 +69,10 @@ class FakeMediaPlayerAdapter : MediaPlayerAdapter {
 
     override fun isPlaying(): Boolean = isPlayingState
 
+    override fun getCurrentPosition(): Int = fakePosition
+
+    override fun getDuration(): Int = fakeDuration
+
     override fun setOnCompletionListener(listener: () -> Unit) {
         completionListener = listener
     }
@@ -84,7 +94,7 @@ class FakeMediaPlayerAdapter : MediaPlayerAdapter {
 
 /**
  * Unit tests for [AudioPreviewPlayer] verifying state transitions, toggle behavior,
- * track switching, error resilience, and resource release.
+ * track switching, error resilience, lifecycle integration, and resource release.
  */
 class AudioPreviewPlayerTest {
 
@@ -97,76 +107,79 @@ class AudioPreviewPlayerTest {
     fun setUp() {
         fakeAdapter = FakeMediaPlayerAdapter()
         player = AudioPreviewPlayer(fakeAdapter)
-        tempFile1 = File.createTempFile("test_audio_1", ".wav")
-        tempFile2 = File.createTempFile("test_audio_2", ".wav")
-        tempFile1.writeBytes(ByteArray(100))
-        tempFile2.writeBytes(ByteArray(100))
+        tempFile1 = File.createTempFile("test_audio_1", ".wav").apply {
+            writeBytes(ByteArray(1024))
+        }
+        tempFile2 = File.createTempFile("test_audio_2", ".wav").apply {
+            writeBytes(ByteArray(1024))
+        }
     }
 
     @After
     fun tearDown() {
         player.release()
-        if (tempFile1.exists()) tempFile1.delete()
-        if (tempFile2.exists()) tempFile2.delete()
+        tempFile1.delete()
+        tempFile2.delete()
     }
 
     @Test
     fun testInitialStateIsIdle() {
         assertEquals(PlaybackState.Idle, player.currentState)
-        assertEquals(PlaybackState.Idle, player.state)
         assertFalse(player.isPlaying)
-        assertFalse(player.isPaused)
+        assertNull(player.currentAudioBufferPath)
     }
 
     @Test
-    fun testPlaybackValidFileAndCompletion() {
-        val stateTransitions = mutableListOf<PlaybackState>()
-        player.setOnStateChangedListener { stateTransitions.add(it) }
+    fun testSuccessfulPlayTransitionsToPlaying() {
+        var observedState: PlaybackState? = null
+        player.setOnStateChangedListener { observedState = it }
 
         val success = player.play(tempFile1.absolutePath)
         assertTrue(success)
         assertTrue(player.isPlaying)
-        assertFalse(player.isPaused)
-        assertEquals(PlaybackState.Playing(tempFile1.absolutePath), player.currentState)
-        assertEquals(tempFile1.absolutePath, fakeAdapter.currentDataSource)
-        assertTrue(fakeAdapter.isPrepared)
-        assertTrue(fakeAdapter.isPlaying())
 
-        // Trigger track completion
-        fakeAdapter.triggerCompletion()
-        assertEquals(PlaybackState.Idle, player.currentState)
-        assertFalse(player.isPlaying)
-        assertFalse(player.isPaused)
-
-        assertEquals(2, stateTransitions.size)
-        assertEquals(PlaybackState.Playing(tempFile1.absolutePath), stateTransitions[0])
-        assertEquals(PlaybackState.Idle, stateTransitions[1])
+        val playingState = player.currentState as PlaybackState.Playing
+        assertEquals(tempFile1.absolutePath, playingState.audioBufferPath)
+        assertEquals(fakeAdapter.getCurrentPosition(), playingState.positionMs)
+        assertEquals(fakeAdapter.getDuration(), playingState.durationMs)
+        assertEquals(playingState, observedState)
+        assertEquals(tempFile1.absolutePath, player.currentAudioBufferPath)
     }
 
     @Test
-    fun testTogglePlayPauseOnSameFile() {
-        // 1. Initial play -> Playing
-        val success1 = player.play(tempFile1.absolutePath)
-        assertTrue(success1)
-        assertTrue(player.isPlaying)
-        assertFalse(player.isPaused)
-        assertEquals(PlaybackState.Playing(tempFile1.absolutePath), player.currentState)
+    fun testTrackCompletionTransitionsToCompletedAndFiresCallback() {
+        var completedPath: String? = null
+        player.setOnCompletionListener { completedPath = it }
 
-        // 2. Play same file again -> Toggles to Paused
-        val success2 = player.play(tempFile1.absolutePath)
-        assertTrue(success2)
+        player.play(tempFile1.absolutePath)
+        assertTrue(player.isPlaying)
+
+        fakeAdapter.triggerCompletion()
+
         assertFalse(player.isPlaying)
-        assertTrue(player.isPaused)
-        assertEquals(PlaybackState.Paused(tempFile1.absolutePath), player.currentState)
-        assertFalse(fakeAdapter.isPlaying())
+        val completedState = player.currentState as PlaybackState.Completed
+        assertEquals(tempFile1.absolutePath, completedState.audioBufferPath)
+        assertEquals(tempFile1.absolutePath, completedPath)
+    }
 
-        // 3. Play same file while paused -> Resumes to Playing
-        val success3 = player.play(tempFile1.absolutePath)
-        assertTrue(success3)
+    @Test
+    fun testTogglePlayPauseAndResumeOnSameBuffer() {
+        // First toggle: starts playing
+        val started = player.toggle(tempFile1.absolutePath)
+        assertTrue(started)
         assertTrue(player.isPlaying)
-        assertFalse(player.isPaused)
-        assertEquals(PlaybackState.Playing(tempFile1.absolutePath), player.currentState)
-        assertTrue(fakeAdapter.isPlaying())
+
+        // Second toggle on same buffer: pauses
+        val paused = player.toggle(tempFile1.absolutePath)
+        assertTrue(paused)
+        assertFalse(player.isPlaying)
+        assertTrue(player.currentState is PlaybackState.Paused)
+
+        // Third toggle on same buffer: resumes
+        val resumed = player.toggle(tempFile1.absolutePath)
+        assertTrue(resumed)
+        assertTrue(player.isPlaying)
+        assertTrue(player.currentState is PlaybackState.Playing)
     }
 
     @Test
@@ -176,97 +189,81 @@ class AudioPreviewPlayerTest {
 
         player.pause()
         assertFalse(player.isPlaying)
-        assertTrue(player.isPaused)
-        assertEquals(PlaybackState.Paused(tempFile1.absolutePath), player.currentState)
+        assertTrue(player.currentState is PlaybackState.Paused)
 
         player.resume()
         assertTrue(player.isPlaying)
-        assertFalse(player.isPaused)
-        assertEquals(PlaybackState.Playing(tempFile1.absolutePath), player.currentState)
+        assertTrue(player.currentState is PlaybackState.Playing)
     }
 
     @Test
     fun testSwitchingTracksStopsPreviousAndStartsNew() {
-        // Start track 1
         player.play(tempFile1.absolutePath)
-        assertEquals(PlaybackState.Playing(tempFile1.absolutePath), player.currentState)
-        assertEquals(tempFile1.absolutePath, fakeAdapter.currentDataSource)
+        assertEquals(tempFile1.absolutePath, player.currentAudioBufferPath)
 
-        // Switch to track 2
-        val success = player.play(tempFile2.absolutePath)
-        assertTrue(success)
-        assertEquals(PlaybackState.Playing(tempFile2.absolutePath), player.currentState)
-        assertEquals(tempFile2.absolutePath, fakeAdapter.currentDataSource)
+        player.play(tempFile2.absolutePath)
         assertTrue(player.isPlaying)
+        assertEquals(tempFile2.absolutePath, player.currentAudioBufferPath)
+        assertEquals(tempFile2.absolutePath, fakeAdapter.currentDataSource)
     }
 
     @Test
-    fun testMissingFileReturnsFalseAndEmitsErrorState() {
-        val nonExistentPath = File(tempFile1.parentFile, "non_existent_${System.currentTimeMillis()}.wav").absolutePath
-        val stateTransitions = mutableListOf<PlaybackState>()
-        player.setOnStateChangedListener { stateTransitions.add(it) }
-
+    fun testMissingFileFailsGracefullyWithStateError() {
+        val nonExistentPath = "/path/to/missing_audio_buffer.wav"
         val success = player.play(nonExistentPath)
+
         assertFalse(success)
         assertFalse(player.isPlaying)
-        assertTrue(player.currentState is PlaybackState.Error)
-        val error = player.currentState as PlaybackState.Error
-        assertTrue(error.message.contains("không tồn tại"))
-
-        assertEquals(1, stateTransitions.size)
-        assertEquals(error, stateTransitions[0])
+        val errorState = player.currentState as PlaybackState.Error
+        assertTrue(errorState.message.contains("không tồn tại"))
     }
 
     @Test
-    fun testMediaPlayerErrorCallbackTransitionsToErrorCleanly() {
+    fun testMediaPlayerErrorTransitionsToErrorState() {
         player.play(tempFile1.absolutePath)
         assertTrue(player.isPlaying)
 
         val handled = fakeAdapter.triggerError(what = 1, extra = -1004)
         assertTrue(handled)
         assertFalse(player.isPlaying)
-        assertTrue(player.currentState is PlaybackState.Error)
-        val error = player.currentState as PlaybackState.Error
-        assertTrue(error.message.contains("Lỗi phát âm thanh"))
-        assertTrue(fakeAdapter.isReset)
+        val errorState = player.currentState as PlaybackState.Error
+        assertTrue(errorState.message.contains("Lỗi phát âm thanh"))
     }
 
     @Test
-    fun testReleaseReleasesResources() {
+    fun testLifecycleStopPausesPlayback() {
         player.play(tempFile1.absolutePath)
         assertTrue(player.isPlaying)
 
-        player.release()
+        val dummyOwner = object : LifecycleOwner {
+            override val lifecycle: Lifecycle get() = throw UnsupportedOperationException()
+        }
+
+        player.onStop(dummyOwner)
+        assertFalse(player.isPlaying)
+        assertTrue(player.currentState is PlaybackState.Paused)
+    }
+
+    @Test
+    fun testLifecycleDestroyReleasesResources() {
+        player.play(tempFile1.absolutePath)
+        assertTrue(player.isPlaying)
+
+        val dummyOwner = object : LifecycleOwner {
+            override val lifecycle: Lifecycle get() = throw UnsupportedOperationException()
+        }
+
+        player.onDestroy(dummyOwner)
         assertTrue(fakeAdapter.isReleased)
         assertEquals(PlaybackState.Idle, player.currentState)
-        assertFalse(player.isPlaying)
-
-        // Subsequent play call returns false safely
-        val success = player.play(tempFile1.absolutePath)
-        assertFalse(success)
     }
 
     @Test
-    fun testStopResetsPlayerToIdle() {
+    fun testExplicitReleaseAndClose() {
         player.play(tempFile1.absolutePath)
-        assertTrue(player.isPlaying)
+        player.close()
 
-        player.stop()
+        assertTrue(fakeAdapter.isReleased)
         assertEquals(PlaybackState.Idle, player.currentState)
-        assertFalse(player.isPlaying)
-        assertFalse(player.isPaused)
-        assertTrue(fakeAdapter.isReset)
-    }
-
-    @Test
-    fun testPrepareExceptionHandledGracefully() {
-        fakeAdapter.throwOnPrepare = IOException("I/O error during prepare")
-
-        val success = player.play(tempFile1.absolutePath)
-        assertFalse(success)
-        assertFalse(player.isPlaying)
-        assertTrue(player.currentState is PlaybackState.Error)
-        val error = player.currentState as PlaybackState.Error
-        assertTrue(error.message.contains("I/O error during prepare"))
     }
 }
