@@ -107,9 +107,24 @@ class MainActivity : AppCompatActivity() {
             text = "Thiết lập bàn phím nhận diện giọng nói tiếng Việt mượt mà."
             textSize = 14f
             setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
-            setPadding(0, 0, 0, dp24)
+            setPadding(0, 0, 0, dp16)
         }
         layout.addView(subtitle)
+
+        val historyBtn = Button(this).apply {
+            text = "Lịch sử nhận diện giọng nói"
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_SURFACE, 8f, ImeUiHelper.COLOR_BORDER, 1)
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, HistoryActivity::class.java))
+            }
+        }
+        layout.addView(historyBtn)
+
+        val spacerHistory = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp16)
+        }
+        layout.addView(spacerHistory)
 
         // Step 1: Microphone Permission Card (12dp corner radius per minimalist-ui)
         val step1Card = LinearLayout(this).apply {

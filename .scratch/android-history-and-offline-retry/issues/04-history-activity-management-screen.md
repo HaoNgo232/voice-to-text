@@ -5,12 +5,12 @@ Create `HistoryActivity` with `minimalist-ui` styling (#F7F6F3 background, flat 
 
 **Blocked by:** 03-audio-buffer-playback-preview
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] `HistoryActivity` layout and UI components styled per `minimalist-ui`.
-- [ ] Real-time search query filtering and status filter chips working smoothly.
-- [ ] One-tap Retry dispatches STT via `VoiceToTextEngine` and updates card in-place.
-- [ ] Audio playback controls integrated with `AudioPreviewPlayer`.
-- [ ] Copy and Share actions function properly with user feedback.
-- [ ] Delete single item and Clear All with confirmation dialog.
-- [ ] Android 15 edge-to-edge window insets applied.
+- [x] `HistoryActivity` layout and UI components styled per `minimalist-ui`.
+- [x] Real-time search query filtering and status filter chips working smoothly.
+- [x] One-tap Retry dispatches STT via `VoiceToTextEngine` and updates card in-place.
+- [x] Audio playback controls integrated with `AudioPreviewPlayer`.
+- [x] Copy and Share actions function properly with user feedback.
+- [x] Delete single item and Clear All with confirmation dialog.
+- [x] Android 15 edge-to-edge window insets applied.

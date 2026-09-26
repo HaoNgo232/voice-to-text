@@ -39,6 +39,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Transcription History Management Screen -->
+        <activity
+            android:name=".HistoryActivity"
+            android:exported="false"
+            android:label="Lịch sử phiên âm"
+            android:theme="@style/Theme.VoiceToText.NoActionBar" />
+
     </application>
 
 </manifest>
