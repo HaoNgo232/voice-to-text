@@ -123,9 +123,9 @@ open class VoiceInputMethodService : InputMethodService() {
 
     internal fun checkAndApplySettingsChange() {
         val currentConfig = runCatching { getPreferences().activeConfig() }.getOrNull() ?: return
+        updateProviderIndicator(currentConfig)
         if (currentConfig != activeProviderConfig) {
             activeProviderConfig = currentConfig
-            updateProviderIndicator(currentConfig)
             val cacheDir = try {
                 File(cacheDir, "audio_buffer")
             } catch (_: Exception) {
@@ -335,7 +335,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 leftMargin = dp8
             }
             setOnClickListener {
-                openMainActivityForPermission()
+                openSettingsActivity()
             }
         }
         topRow.addView(providerIndicatorView)
@@ -507,21 +507,7 @@ open class VoiceInputMethodService : InputMethodService() {
         isErrorState = false
 
         // Re-read dynamic provider configuration in case user updated in MainActivity
-        val currentConfig = runCatching { getPreferences().activeConfig() }.getOrNull()
-        if (currentConfig != null) {
-            updateProviderIndicator(currentConfig)
-            if (currentConfig != activeProviderConfig) {
-                activeProviderConfig = currentConfig
-                val cacheDir = try {
-                    File(cacheDir, "audio_buffer")
-                } catch (_: Exception) {
-                    File(System.getProperty("java.io.tmpdir"), "audio_buffer")
-                }
-                scope.launch {
-                    engine.initialize(currentConfig, cacheDir)
-                }
-            }
-        }
+        checkAndApplySettingsChange()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -966,7 +952,7 @@ open class VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    private fun openMainActivityForPermission() {
+    internal fun openSettingsActivity() {
         try {
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -976,6 +962,8 @@ open class VoiceInputMethodService : InputMethodService() {
             Log.e(TAG, "Không thể mở MainActivity", e)
         }
     }
+
+    private fun openMainActivityForPermission() = openSettingsActivity()
 
     internal fun openHistoryActivity() {
         try {

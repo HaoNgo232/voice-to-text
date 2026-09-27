@@ -206,7 +206,8 @@ class HistoryFeatureTest {
             apiKey = "gemini-history-key",
             geminiModel = GeminiModel.FLASH
         )
-        val tempDir = File("/tmp/history_cache")
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "history_cache")
+        tempDir.mkdirs()
         val initRes = engine.initialize(config = config, cacheDir = tempDir)
         assertTrue(initRes.isSuccess)
 

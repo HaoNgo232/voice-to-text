@@ -88,6 +88,15 @@ class HistoryActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val cacheDir = File(cacheDir, "audio_buffer")
+        val config = ImeSettings.preferences(this).activeConfig()
+        activityScope.launch {
+            engine.initialize(config = config, cacheDir = cacheDir)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         activityScope.cancel()
