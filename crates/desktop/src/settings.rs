@@ -5,6 +5,31 @@ use tracing::info;
 
 use crate::activation::ActivationMode;
 
+/// Supported speech-to-text provider backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SttProvider {
+    #[default]
+    Groq,
+    Gemini,
+}
+
+impl<'de> Deserialize<'de> for SttProvider {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "groq" => Ok(SttProvider::Groq),
+            "gemini" => Ok(SttProvider::Gemini),
+            other => Err(serde::de::Error::custom(format!(
+                "Unknown STT provider '{other}', expected 'groq' or 'gemini'"
+            ))),
+        }
+    }
+}
+
 /// Stored desktop application configuration.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopSettings {
@@ -14,9 +39,9 @@ pub struct DesktopSettings {
     pub hotkey: String,
     /// Dictation activation mode.
     pub activation_mode: ActivationMode,
-    /// Active STT provider (e.g. "groq" or "gemini"). Defaults to None (treated as "groq").
+    /// Active STT provider (e.g. Groq or Gemini). Defaults to None (treated as "groq").
     #[serde(default)]
-    pub stt_provider: Option<String>,
+    pub stt_provider: Option<SttProvider>,
     /// Masked or active Google Gemini API Key.
     #[serde(default)]
     pub gemini_api_key: Option<String>,
@@ -131,7 +156,7 @@ mod tests {
             groq_api_key: Some("gsk_test123".to_string()),
             hotkey: "ctrl+shift+d".to_string(),
             activation_mode: ActivationMode::PushToTalk,
-            stt_provider: Some("gemini".to_string()),
+            stt_provider: Some(SttProvider::Gemini),
             gemini_api_key: Some("AIzaSy_fake_test_key".to_string()),
             gemini_model: Some("gemini-3.5-flash-lite".to_string()),
         };
@@ -167,7 +192,7 @@ mod tests {
             groq_api_key: Some("gsk_valid_key".to_string()),
             hotkey: "ctrl+shift+space".to_string(),
             activation_mode: ActivationMode::Toggle,
-            stt_provider: Some("gemini".to_string()),
+            stt_provider: Some(SttProvider::Gemini),
             gemini_api_key: Some("AIzaSy_gemini_test_key".to_string()),
             gemini_model: Some("gemini-3.8-flash".to_string()),
         };
@@ -176,7 +201,7 @@ mod tests {
         let deserialized: DesktopSettings =
             serde_json::from_str(&json).expect("deserialize settings");
         assert_eq!(deserialized, settings);
-        assert_eq!(deserialized.stt_provider.as_deref(), Some("gemini"));
+        assert_eq!(deserialized.stt_provider, Some(SttProvider::Gemini));
         assert_eq!(
             deserialized.gemini_api_key.as_deref(),
             Some("AIzaSy_gemini_test_key")
@@ -185,5 +210,43 @@ mod tests {
             deserialized.gemini_model.as_deref(),
             Some("gemini-3.8-flash")
         );
+    }
+
+    #[test]
+    fn test_stt_provider_deserialization_and_serialization() {
+        // Case-insensitive & trimmed valid values
+        assert_eq!(
+            serde_json::from_str::<SttProvider>("\"groq\"").unwrap(),
+            SttProvider::Groq
+        );
+        assert_eq!(
+            serde_json::from_str::<SttProvider>("\"  Groq  \"").unwrap(),
+            SttProvider::Groq
+        );
+        assert_eq!(
+            serde_json::from_str::<SttProvider>("\"\"").unwrap(),
+            SttProvider::Groq
+        );
+        assert_eq!(
+            serde_json::from_str::<SttProvider>("\"gemini\"").unwrap(),
+            SttProvider::Gemini
+        );
+        assert_eq!(
+            serde_json::from_str::<SttProvider>("\" GEMINI \"").unwrap(),
+            SttProvider::Gemini
+        );
+
+        // Serialization snake_case
+        assert_eq!(
+            serde_json::to_string(&SttProvider::Groq).unwrap(),
+            "\"groq\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SttProvider::Gemini).unwrap(),
+            "\"gemini\""
+        );
+
+        // Invalid provider string returns error
+        assert!(serde_json::from_str::<SttProvider>("\"deepseek\"").is_err());
     }
 }

@@ -13,7 +13,7 @@ pub use service::{
     CacheStatsDto, ConnectionTestResult, DesktopService, DictationState, HistoryItemDto,
     PurgeStatsDto,
 };
-pub use settings::{DesktopSettings, SettingsStore};
+pub use settings::{DesktopSettings, SettingsStore, SttProvider};
 pub use tray::{setup_tray, show_main_window};
 
 use std::sync::Arc;
@@ -29,73 +29,91 @@ use voice_to_text_core::recognizer::{
     GeminiConfig, GeminiFlashAdapter, GroqConfig, GroqWhisperAdapter, SpeechRecognizer,
 };
 
+/// Resolves an API key from explicit configuration or fallback environment variable.
+/// Returns trimmed, non-empty API key if found.
+fn resolve_api_key(configured: Option<&str>, env_var: &str) -> Option<String> {
+    configured
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            std::env::var(env_var)
+                .ok()
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+        })
+}
+
 /// Constructs a speech recognizer adapter configured according to the active STT provider and API keys.
 pub fn build_recognizer_from_settings(settings: &DesktopSettings) -> Arc<dyn SpeechRecognizer> {
-    let is_gemini = settings
-        .stt_provider
-        .as_deref()
-        .map(|p| p.trim().eq_ignore_ascii_case("gemini"))
-        .unwrap_or(false);
-
-    if is_gemini {
-        let api_key = settings
-            .gemini_api_key
-            .clone()
-            .or_else(|| std::env::var("GEMINI_API_KEY").ok());
-
-        match api_key {
-            Some(key) if !key.trim().is_empty() => {
-                info!("Gemini API key found in configuration; using GeminiFlashAdapter");
-                let mut config = GeminiConfig::new(key.trim());
-                if let Some(ref model) = settings.gemini_model {
-                    let m = model.trim();
-                    if !m.is_empty() {
-                        config = config.with_model(m);
+    match settings.stt_provider {
+        Some(SttProvider::Gemini) => {
+            match resolve_api_key(settings.gemini_api_key.as_deref(), "GEMINI_API_KEY") {
+                Some(key) => {
+                    info!("Gemini API key found in configuration; using GeminiFlashAdapter");
+                    let mut config = GeminiConfig::new(key);
+                    if let Some(ref model) = settings.gemini_model {
+                        let m = model.trim();
+                        if !m.is_empty() {
+                            config = config.with_model(m);
+                        }
                     }
+                    Arc::new(GeminiFlashAdapter::new(config))
                 }
-                Arc::new(GeminiFlashAdapter::new(config))
-            }
-            _ => {
-                tracing::warn!("GEMINI_API_KEY not found; using placeholder FakeSpeechRecognizer");
-                Arc::new(
-                    voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
-                        "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt qua Gemini.",
-                    ),
-                )
+                None => {
+                    tracing::warn!(
+                        "GEMINI_API_KEY not found; using placeholder FakeSpeechRecognizer"
+                    );
+                    Arc::new(
+                        voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
+                            "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt qua Gemini.",
+                        ),
+                    )
+                }
             }
         }
-    } else {
-        let api_key = settings
-            .groq_api_key
-            .clone()
-            .or_else(|| std::env::var("GROQ_API_KEY").ok());
-
-        match api_key {
-            Some(key) if !key.trim().is_empty() => {
-                info!("Groq API key found in configuration; using GroqWhisperAdapter");
-                Arc::new(GroqWhisperAdapter::new(GroqConfig::new(key.trim())))
-            }
-            _ => {
-                tracing::warn!("GROQ_API_KEY not found; using placeholder FakeSpeechRecognizer");
-                Arc::new(
-                    voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
-                        "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt.",
-                    ),
-                )
+        Some(SttProvider::Groq) | None => {
+            match resolve_api_key(settings.groq_api_key.as_deref(), "GROQ_API_KEY") {
+                Some(key) => {
+                    info!("Groq API key found in configuration; using GroqWhisperAdapter");
+                    Arc::new(GroqWhisperAdapter::new(GroqConfig::new(key)))
+                }
+                None => {
+                    tracing::warn!(
+                        "GROQ_API_KEY not found; using placeholder FakeSpeechRecognizer"
+                    );
+                    Arc::new(
+                        voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
+                            "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt.",
+                        ),
+                    )
+                }
             }
         }
     }
 }
 
-pub fn build_production_engine(
+/// Constructs a production dictation engine with an optional custom cache storage directory.
+/// When `cache_dir` is `None`, standard default temp cache storage is used.
+pub fn build_engine_with_cache_dir(
     settings_store: &SettingsStore,
+    cache_dir: Option<&std::path::Path>,
 ) -> Result<DictationEngine, Box<dyn std::error::Error>> {
     let audio_source = Box::new(CpalAudioSource::new());
     let recognizer = build_recognizer_from_settings(settings_store.get());
     let injector = Arc::new(DesktopClipboardInjector::new()?);
 
-    let engine = DictationEngine::new(audio_source, recognizer).with_injector(injector);
-    Ok(engine)
+    let engine = match cache_dir {
+        Some(dir) => DictationEngine::with_cache_dir(audio_source, recognizer, dir)?,
+        None => DictationEngine::new(audio_source, recognizer),
+    };
+    Ok(engine.with_injector(injector))
+}
+
+pub fn build_production_engine(
+    settings_store: &SettingsStore,
+) -> Result<DictationEngine, Box<dyn std::error::Error>> {
+    build_engine_with_cache_dir(settings_store, None)
 }
 
 /// Anchors the floating dictation pill to the bottom-right corner of the primary
@@ -275,23 +293,26 @@ mod tests {
     use voice_to_text_core::audio::AudioBuffer;
     use voice_to_text_core::error::RecognizerError;
 
+    async fn assert_adapter_empty_payload(recognizer: &Arc<dyn SpeechRecognizer>) {
+        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
+        let res = recognizer.transcribe(&empty_buf).await;
+        assert!(
+            matches!(res, Err(RecognizerError::SerializationError(ref msg)) if msg.contains("empty")),
+            "Expected SerializationError for empty buffer, got {res:?}"
+        );
+    }
+
     #[tokio::test]
     async fn test_build_recognizer_gemini_with_key() {
         let settings = DesktopSettings {
-            stt_provider: Some("gemini".to_string()),
+            stt_provider: Some(SttProvider::Gemini),
             gemini_api_key: Some("AIzaSy_test_key_123".to_string()),
             gemini_model: Some("gemini-3.5-flash-lite".to_string()),
             ..Default::default()
         };
 
         let recognizer = build_recognizer_from_settings(&settings);
-        // An empty AudioBuffer passed to GeminiFlashAdapter returns SerializationError("Audio buffer is empty")
-        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
-        let res = recognizer.transcribe(&empty_buf).await;
-        assert!(
-            matches!(res, Err(RecognizerError::SerializationError(ref msg)) if msg.contains("empty")),
-            "Expected SerializationError for empty buffer on GeminiFlashAdapter, got {res:?}"
-        );
+        assert_adapter_empty_payload(&recognizer).await;
     }
 
     #[tokio::test]
@@ -301,7 +322,7 @@ mod tests {
         std::env::remove_var("GEMINI_API_KEY");
 
         let settings = DesktopSettings {
-            stt_provider: Some("gemini".to_string()),
+            stt_provider: Some(SttProvider::Gemini),
             gemini_api_key: None,
             ..Default::default()
         };
@@ -320,18 +341,13 @@ mod tests {
     #[tokio::test]
     async fn test_build_recognizer_groq_with_key() {
         let settings = DesktopSettings {
-            stt_provider: Some("groq".to_string()),
+            stt_provider: Some(SttProvider::Groq),
             groq_api_key: Some("gsk_test_key_456".to_string()),
             ..Default::default()
         };
 
         let recognizer = build_recognizer_from_settings(&settings);
-        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
-        let res = recognizer.transcribe(&empty_buf).await;
-        assert!(
-            matches!(res, Err(RecognizerError::SerializationError(ref msg)) if msg.contains("empty")),
-            "Expected SerializationError for empty buffer on GroqWhisperAdapter, got {res:?}"
-        );
+        assert_adapter_empty_payload(&recognizer).await;
     }
 
     #[tokio::test]
@@ -365,14 +381,25 @@ mod tests {
 
         let mut store = SettingsStore::new(&settings_file);
         let settings = DesktopSettings {
-            stt_provider: Some("gemini".to_string()),
+            stt_provider: Some(SttProvider::Gemini),
             gemini_api_key: Some("AIzaSy_fake_prod_key".to_string()),
             gemini_model: Some("gemini-3.8-flash".to_string()),
             ..Default::default()
         };
         store.update(settings).expect("save settings");
 
-        let engine_res = build_production_engine(&store);
+        // Pass Some(dir.path()) so the engine is 100% hermetic and does not pollute real user temp buffer
+        let engine_res = build_engine_with_cache_dir(&store, Some(dir.path()));
         assert!(engine_res.is_ok(), "Engine build must succeed");
+    }
+
+    #[test]
+    fn test_resolve_api_key_helper() {
+        assert_eq!(
+            resolve_api_key(Some("  configured_key  "), "NONEXISTENT_VAR_12345"),
+            Some("configured_key".to_string())
+        );
+        assert_eq!(resolve_api_key(Some("   "), "NONEXISTENT_VAR_12345"), None);
+        assert_eq!(resolve_api_key(None, "NONEXISTENT_VAR_12345"), None);
     }
 }
