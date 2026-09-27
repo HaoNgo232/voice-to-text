@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.text.method.HideReturnsTransformationMethod
+import android.text.method.PasswordTransformationMethod
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -15,6 +18,8 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -534,7 +539,8 @@ class MainActivity : AppCompatActivity() {
         card.addView(keyStatusLabel)
 
         val keyInput = providerKeyInput(provider, keyHint)
-        card.addView(keyInput)
+        val keyRow = buildKeyInputRow(keyInput)
+        card.addView(keyRow)
         card.addView(spacer((12 * density).toInt()))
 
         card.insertExtraContent()
@@ -594,6 +600,50 @@ class MainActivity : AppCompatActivity() {
         setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
         setLineSpacing(0f, 1.25f)
         setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, 0)
+    }
+
+    private fun buildKeyInputRow(keyInput: EditText): LinearLayout {
+        val density = resources.displayMetrics.density
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ImeUiHelper.createRoundedDrawable(this@MainActivity, ImeUiHelper.COLOR_BACKGROUND, 8f, ImeUiHelper.COLOR_BORDER, 1)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        keyInput.background = null
+        keyInput.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(keyInput)
+
+        val eyeButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_visibility)
+            background = null
+            contentDescription = "Hiện hoặc ẩn khóa API"
+            setColorFilter(ImeUiHelper.COLOR_TEXT_MUTED)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = (10 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            val btnSize = (44 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
+
+            var isVisible = false
+            setOnClickListener {
+                isVisible = !isVisible
+                if (isVisible) {
+                    keyInput.transformationMethod = HideReturnsTransformationMethod.getInstance()
+                    setImageResource(R.drawable.ic_visibility_off)
+                } else {
+                    keyInput.transformationMethod = PasswordTransformationMethod.getInstance()
+                    setImageResource(R.drawable.ic_visibility)
+                }
+                keyInput.setSelection(keyInput.text.length)
+            }
+        }
+        row.addView(eyeButton)
+        return row
     }
 
     private fun providerKeyInput(provider: SttProvider, hintText: String): EditText {

@@ -18,6 +18,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -65,8 +67,8 @@ open class VoiceInputMethodService : InputMethodService() {
     private var waveformView: WaveformView? = null
     private var micButton: Button? = null
     internal var inlineRetryButton: Button? = null
-    private var switchButton: Button? = null
-    internal var historyButton: Button? = null
+    private var switchButton: ImageButton? = null
+    internal var historyButton: ImageButton? = null
     private var openSettingsButton: Button? = null
 
     private var timerJob: Job? = null
@@ -284,7 +286,7 @@ open class VoiceInputMethodService : InputMethodService() {
             )
         }
 
-        // Top Row: Quick Switcher (left) & Session Timer (right)
+        // Top Row: Minimalist icon buttons (left & right) with centered model & timer pill
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -294,11 +296,14 @@ open class VoiceInputMethodService : InputMethodService() {
             )
         }
 
-        // Quick Switcher Button (Bàn phím chính)
-        switchButton = Button(this).apply {
-            text = "Bàn phím chính"
-            textSize = 13f
-            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+        val btnSize = (38 * density).toInt()
+        val btnPadding = (9 * density).toInt()
+
+        // Quick Switcher Button: Clean Back Arrow Icon (Bàn phím chính)
+        switchButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_arrow_back)
+            setColorFilter(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
             background = ImeUiHelper.createRoundedDrawable(
                 context = this@VoiceInputMethodService,
                 bgColor = ImeUiHelper.COLOR_SURFACE,
@@ -306,62 +311,86 @@ open class VoiceInputMethodService : InputMethodService() {
                 strokeColor = ImeUiHelper.COLOR_BORDER,
                 strokeWidthDp = 1
             )
-            setPadding(dp12, dp8, dp12, dp8)
+            setPadding(btnPadding, btnPadding, btnPadding, btnPadding)
+            contentDescription = "Quay lại bàn phím chính"
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
             setOnClickListener {
                 switchToPreviousKeyboard(fallbackToPicker = true)
             }
         }
         topRow.addView(switchButton)
 
-        // Subtle Active Provider Indicator chip
-        val initialProviderLabel = (activeProviderConfig ?: runCatching { getPreferences().activeConfig() }.getOrNull())?.indicatorLabel ?: "Groq Whisper"
-        providerIndicatorView = TextView(this).apply {
-            text = initialProviderLabel
-            textSize = 11f
-            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
-            gravity = Gravity.CENTER_VERTICAL
+        // Spacer to push center pill to middle
+        val flexSpacer1 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        topRow.addView(flexSpacer1)
+
+        // Center Model & Live Timer cohesive pill (height matches icon buttons)
+        val centerPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             background = ImeUiHelper.createRoundedDrawable(
                 context = this@VoiceInputMethodService,
                 bgColor = ImeUiHelper.COLOR_BACKGROUND,
-                cornerRadiusDp = 6f,
+                cornerRadiusDp = 19f,
                 strokeColor = ImeUiHelper.COLOR_BORDER,
                 strokeWidthDp = 1
             )
-            setPadding(dp8, dp4, dp8, dp4)
+            setPadding((14 * density).toInt(), 0, (14 * density).toInt(), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                leftMargin = dp8
-            }
+                btnSize
+            )
             setOnClickListener {
                 openSettingsActivity()
             }
         }
-        topRow.addView(providerIndicatorView)
 
-        // Spacer to push timer to the right
-        val flexSpacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        val initialProviderLabel = (activeProviderConfig ?: runCatching { getPreferences().activeConfig() }.getOrNull())?.indicatorLabel ?: "Groq Whisper"
+        providerIndicatorView = TextView(this).apply {
+            text = initialProviderLabel
+            textSize = 12f
+            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            gravity = Gravity.CENTER_VERTICAL
+            background = null
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
-        topRow.addView(flexSpacer)
+        centerPill.addView(providerIndicatorView)
 
-        // Session Timer display (00:00)
+        // Session Timer display (00:00) embedded cleanly in the center pill
         timerTextView = TextView(this).apply {
             text = "00:00"
-            textSize = 13f
+            textSize = 12f
             typeface = Typeface.MONOSPACE
-            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
+            setTextColor(ImeUiHelper.COLOR_MIC_ACTIVE_TEXT)
             gravity = Gravity.CENTER_VERTICAL
-            visibility = View.INVISIBLE
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = (8 * density).toInt()
+            }
         }
-        topRow.addView(timerTextView)
+        centerPill.addView(timerTextView)
+        topRow.addView(centerPill)
 
-        // History shortcut button ("Lịch sử")
-        historyButton = Button(this).apply {
-            text = "Lịch sử"
-            textSize = 13f
-            setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+        // Spacer to push history button to the right
+        val flexSpacer2 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        topRow.addView(flexSpacer2)
+
+        // History shortcut button: Clock with counter-clockwise arrow icon (Lịch sử)
+        historyButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_history)
+            setColorFilter(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
             background = ImeUiHelper.createRoundedDrawable(
                 context = this@VoiceInputMethodService,
                 bgColor = ImeUiHelper.COLOR_SURFACE,
@@ -369,13 +398,9 @@ open class VoiceInputMethodService : InputMethodService() {
                 strokeColor = ImeUiHelper.COLOR_BORDER,
                 strokeWidthDp = 1
             )
-            setPadding(dp12, dp8, dp12, dp8)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                leftMargin = dp8
-            }
+            setPadding(btnPadding, btnPadding, btnPadding, btnPadding)
+            contentDescription = "Lịch sử phiên âm"
+            layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
             setOnClickListener {
                 openHistoryActivity()
             }
@@ -501,7 +526,7 @@ open class VoiceInputMethodService : InputMethodService() {
             Log.w(TAG, "Failed to request cursor updates in onStartInputView", e)
         }
         timerTextView?.text = "00:00"
-        timerTextView?.visibility = View.INVISIBLE
+        timerTextView?.visibility = View.GONE
         openSettingsButton?.visibility = View.GONE
         inlineRetryButton?.visibility = View.GONE
         isErrorState = false
@@ -883,6 +908,7 @@ open class VoiceInputMethodService : InputMethodService() {
     private fun stopTimer() {
         timerJob?.cancel()
         timerJob = null
+        timerTextView?.visibility = View.GONE
     }
 
     private fun updateMicButtonStyle(isSessionActive: Boolean) {
