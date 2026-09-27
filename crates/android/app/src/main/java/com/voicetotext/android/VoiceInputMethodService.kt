@@ -67,6 +67,8 @@ open class VoiceInputMethodService : InputMethodService() {
     private var waveformView: WaveformView? = null
     private var micButton: Button? = null
     internal var inlineRetryButton: Button? = null
+    internal var deleteButton: ImageButton? = null
+    internal var deleteRepeatJob: Job? = null
     private var switchButton: ImageButton? = null
     internal var historyButton: ImageButton? = null
     private var openSettingsButton: Button? = null
@@ -630,6 +632,31 @@ open class VoiceInputMethodService : InputMethodService() {
         }
         mainControls.addView(waveformView)
 
+        // Action row containing centered micButton and right-aligned deleteButton
+        val bottomActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val delBtnWidth = (52 * density).toInt()
+        val delBtnHeight = (44 * density).toInt()
+
+        // Left invisible balancer matching deleteButton width to ensure micButton is dead-center
+        val leftBalanceSpacer = View(this).apply {
+            visibility = View.INVISIBLE
+            layoutParams = LinearLayout.LayoutParams(delBtnWidth, delBtnHeight)
+        }
+        bottomActionRow.addView(leftBalanceSpacer)
+
+        val flexSpacerAction1 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        bottomActionRow.addView(flexSpacerAction1)
+
         // Center Microphone Dictation Button with Dual-Activation
         micButton = Button(this).apply {
             textSize = 15f
@@ -639,7 +666,60 @@ open class VoiceInputMethodService : InputMethodService() {
             }
         }
         updateMicButtonStyle(isSessionActive = false)
-        mainControls.addView(micButton)
+        bottomActionRow.addView(micButton)
+
+        val flexSpacerAction2 = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        bottomActionRow.addView(flexSpacerAction2)
+
+        // Right Delete / Backspace Button
+        deleteButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_backspace)
+            setColorFilter(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_SURFACE,
+                cornerRadiusDp = 8f,
+                strokeColor = ImeUiHelper.COLOR_BORDER,
+                strokeWidthDp = 1
+            )
+            contentDescription = "Xoá ký tự"
+            layoutParams = LinearLayout.LayoutParams(delBtnWidth, delBtnHeight)
+            setOnTouchListener { v, event ->
+                if (!v.isEnabled) return@setOnTouchListener false
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        v.background = ImeUiHelper.createRoundedDrawable(
+                            context = this@VoiceInputMethodService,
+                            bgColor = ImeUiHelper.COLOR_BACKGROUND,
+                            cornerRadiusDp = 8f,
+                            strokeColor = ImeUiHelper.COLOR_BORDER,
+                            strokeWidthDp = 1
+                        )
+                        handleDeleteDown()
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        v.background = ImeUiHelper.createRoundedDrawable(
+                            context = this@VoiceInputMethodService,
+                            bgColor = ImeUiHelper.COLOR_SURFACE,
+                            cornerRadiusDp = 8f,
+                            strokeColor = ImeUiHelper.COLOR_BORDER,
+                            strokeWidthDp = 1
+                        )
+                        handleDeleteUp()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        bottomActionRow.addView(deleteButton)
+        mainControls.addView(bottomActionRow)
 
         // Independent inline retry button displayed on transcription error
         inlineRetryButton = Button(this).apply {
@@ -764,6 +844,7 @@ open class VoiceInputMethodService : InputMethodService() {
         stopTimer()
         waveformView?.setDictating(false)
         activationStateMachine.reset()
+        handleDeleteUp()
         updateMicButtonStyle(isSessionActive = false)
         if (!isErrorState) {
             updateStatusText("Sẵn sàng")
@@ -1144,6 +1225,11 @@ open class VoiceInputMethodService : InputMethodService() {
             setTextColor(textColor)
             this.text = text
         }
+        val isBusy = isSessionActive || isProcessing
+        deleteButton?.apply {
+            isEnabled = !isBusy
+            alpha = if (isBusy) 0.4f else 1.0f
+        }
     }
 
     /**
@@ -1171,6 +1257,80 @@ open class VoiceInputMethodService : InputMethodService() {
         } else {
             Log.w(TAG, "No active InputConnection available to commit text")
             false
+        }
+    }
+
+    internal fun handleDeleteDown() {
+        if (isProcessing || audioRecorder.isCapturing() || engine.isListening()) {
+            return
+        }
+        deleteRepeatJob?.cancel()
+        deleteOneCharacter()
+        try {
+            deleteButton?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        } catch (_: Throwable) {}
+
+        deleteRepeatJob = scope.launch {
+            delay(400L)
+            while (isActive) {
+                deleteOneCharacter()
+                try {
+                    deleteButton?.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                } catch (_: Throwable) {}
+                delay(50L)
+            }
+        }
+    }
+
+    internal fun handleDeleteUp() {
+        deleteRepeatJob?.cancel()
+        deleteRepeatJob = null
+    }
+
+    /**
+     * Deletes a single character (code point) or the current selection via InputConnection.
+     * Falls back to DEL key events if deleteSurroundingText is unhandled.
+     */
+    open fun deleteOneCharacter(inputConnection: InputConnection? = currentInputConnection): Boolean {
+        val ic = inputConnection ?: return false
+        ic.beginBatchEdit()
+        try {
+            val selected = try { ic.getSelectedText(0) } catch (_: Throwable) { null }
+            if (!selected.isNullOrEmpty()) {
+                ic.commitText("", 1)
+            } else {
+                val deleted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        ic.deleteSurroundingTextInCodePoints(1, 0)
+                    } catch (_: Throwable) {
+                        ic.deleteSurroundingText(1, 0)
+                    }
+                } else {
+                    ic.deleteSurroundingText(1, 0)
+                }
+                if (!deleted) {
+                    sendDelKeyEvent(ic)
+                }
+            }
+        } catch (_: Throwable) {
+            sendDelKeyEvent(ic)
+        } finally {
+            ic.endBatchEdit()
+        }
+        return true
+    }
+
+    open fun sendDelKeyEvent(ic: InputConnection) {
+        try {
+            val now = System.currentTimeMillis()
+            ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL, 0))
+            ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL, 0))
+        } catch (_: Throwable) {
+            try {
+                sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DEL)
+            } catch (_: Throwable) {
+                // Ignore if key events cannot be dispatched
+            }
         }
     }
 

@@ -178,6 +178,10 @@ class VoiceImeAudioAndInjectionTest {
         var finishComposingTextCalled: Boolean = false
         var wasInBatchDuringCommit: Boolean = false
         var shouldThrowOnRequestCursorUpdates: Boolean = false
+        var deleteSurroundingTextInCodePointsCalls = 0
+        var deleteSurroundingTextCalls = 0
+        var selectedTextToReturn: CharSequence? = null
+        var sentKeyEvents = mutableListOf<android.view.KeyEvent>()
         val callOrder = mutableListOf<String>()
 
         val instance: android.view.inputmethod.InputConnection = java.lang.reflect.Proxy.newProxyInstance(
@@ -208,6 +212,25 @@ class VoiceImeAudioAndInjectionTest {
                     committedText = args?.get(0)?.toString()
                     cursorPosition = (args?.get(1) as? Int) ?: 0
                     callOrder.add("commitText")
+                    true
+                }
+                "deleteSurroundingTextInCodePoints" -> {
+                    deleteSurroundingTextInCodePointsCalls++
+                    callOrder.add("deleteSurroundingTextInCodePoints")
+                    true
+                }
+                "deleteSurroundingText" -> {
+                    deleteSurroundingTextCalls++
+                    callOrder.add("deleteSurroundingText")
+                    true
+                }
+                "getSelectedText" -> {
+                    callOrder.add("getSelectedText")
+                    selectedTextToReturn
+                }
+                "sendKeyEvent" -> {
+                    (args?.get(0) as? android.view.KeyEvent)?.let { sentKeyEvents.add(it) }
+                    callOrder.add("sendKeyEvent")
                     true
                 }
                 "requestCursorUpdates" -> {
@@ -1229,6 +1252,120 @@ class VoiceImeAudioAndInjectionTest {
 
         service.hideModelPicker()
         assertFalse("Picker must be hidden after hideModelPicker", service.isModelPickerVisible)
+    }
+
+    @Test
+    fun testDeleteOneCharacterDeletesCodePointViaBatchEdit() {
+        val fakeIc = FakeInputConnection()
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+
+        val success = service.deleteOneCharacter(fakeIc.instance)
+        assertTrue(success)
+        assertEquals(1, fakeIc.beginBatchEditCount)
+        assertEquals(1, fakeIc.endBatchEditCount)
+        assertTrue(
+            "Must call deleteSurroundingTextInCodePoints or deleteSurroundingText",
+            fakeIc.deleteSurroundingTextInCodePointsCalls > 0 || fakeIc.deleteSurroundingTextCalls > 0
+        )
+    }
+
+    @Test
+    fun testDeleteOneCharacterDeletesSelectedText() {
+        val fakeIc = FakeInputConnection()
+        fakeIc.selectedTextToReturn = "lỗi phiên âm"
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+
+        val success = service.deleteOneCharacter(fakeIc.instance)
+        assertTrue(success)
+        assertEquals(1, fakeIc.beginBatchEditCount)
+        assertEquals(1, fakeIc.endBatchEditCount)
+        assertEquals("", fakeIc.committedText)
+        assertEquals(1, fakeIc.cursorPosition)
+    }
+
+    @Test
+    fun testDeleteDownAndUpAutoRepeatTiming() = runTest(testDispatcher) {
+        val fakeIc = FakeInputConnection()
+        var deleteCalls = 0
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+            override fun deleteOneCharacter(inputConnection: android.view.inputmethod.InputConnection?): Boolean {
+                deleteCalls++
+                return true
+            }
+        }
+        service.engine = engine
+
+        // 1. Initial down triggers exactly 1 immediate delete
+        service.handleDeleteDown()
+        assertEquals(1, deleteCalls)
+        assertNotNull(service.deleteRepeatJob)
+        assertTrue(service.deleteRepeatJob?.isActive == true)
+
+        // 2. Advance time 200ms (< 400ms initial repeat delay) -> no extra delete yet
+        testDispatcher.scheduler.advanceTimeBy(200L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, deleteCalls)
+
+        // 3. Advance past 400ms (e.g. +250ms = 450ms total) -> auto-repeat fires
+        testDispatcher.scheduler.advanceTimeBy(250L)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(deleteCalls >= 2)
+
+        // 4. Advance another 100ms (50ms interval) -> triggers 2 more repeats
+        val callsBefore = deleteCalls
+        testDispatcher.scheduler.advanceTimeBy(100L)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(deleteCalls >= callsBefore + 2)
+
+        // 5. Release (handleDeleteUp) stops repeat job immediately
+        service.handleDeleteUp()
+        assertNull(service.deleteRepeatJob)
+
+        val callsAfterRelease = deleteCalls
+        testDispatcher.scheduler.advanceTimeBy(500L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals("No more deletes should occur after release", callsAfterRelease, deleteCalls)
+    }
+
+    @Test
+    fun testDeleteIgnoredWhileCapturingOrProcessing() {
+        val fakeRecorder = FakeAudioCaptureRecorder()
+        var deleteCalls = 0
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+            override fun deleteOneCharacter(inputConnection: android.view.inputmethod.InputConnection?): Boolean {
+                deleteCalls++
+                return true
+            }
+        }
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        // Case 1: Ignored while capturing
+        fakeRecorder.capturing = true
+        service.handleDeleteDown()
+        assertEquals(0, deleteCalls)
+        assertNull(service.deleteRepeatJob)
+
+        fakeRecorder.capturing = false
+
+        // Case 2: Ignored while processing
+        service.isProcessing = true
+        service.handleDeleteDown()
+        assertEquals(0, deleteCalls)
+        assertNull(service.deleteRepeatJob)
+
+        service.isProcessing = false
+
+        // Case 3: Enabled when idle
+        service.handleDeleteDown()
+        assertEquals(1, deleteCalls)
+        service.handleDeleteUp()
     }
 }
 
