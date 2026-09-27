@@ -1,39 +1,7 @@
 package com.voicetotext.android
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.graphics.drawable.GradientDrawable
-
-/**
- * Shared preferences and configuration accessors for Voice IME and MainActivity.
- * Eliminates duplicate preference keys and primitive obsession.
- */
-object ImeSettings {
-    const val PREFS_NAME = "voice_to_text_prefs"
-    const val KEY_GROQ_API_KEY = "groq_api_key"
-    const val KEY_AUTO_SWITCH_BACK = "auto_switch_back"
-
-    fun getPrefs(context: Context): SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    fun getApiKey(context: Context): String {
-        val prefs = getPrefs(context)
-        return prefs.getString(KEY_GROQ_API_KEY, null)?.takeIf { it.isNotBlank() }
-            ?: System.getenv("GROQ_API_KEY")?.takeIf { it.isNotBlank() }
-            ?: "mock"
-    }
-
-    fun setApiKey(context: Context, key: String) {
-        getPrefs(context).edit().putString(KEY_GROQ_API_KEY, key.trim()).apply()
-    }
-
-    fun isAutoSwitchBackEnabled(context: Context): Boolean =
-        getPrefs(context).getBoolean(KEY_AUTO_SWITCH_BACK, true)
-
-    fun setAutoSwitchBackEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_AUTO_SWITCH_BACK, enabled).apply()
-    }
-}
 
 /**
  * UI Constants and styling helpers adhering to `minimalist-ui`:
@@ -41,6 +9,8 @@ object ImeSettings {
  * - Muted pastel red accents (#FDEBEC, #9F2F2D)
  * - Card corner radius <= 12dp, button radius 6-8dp
  * - Crisp 1px borders (#EAEAEA)
+ *
+ * Configuration persistence (STT Provider, API keys, Gemini model) lives in [ImeSettings].
  */
 object ImeUiHelper {
     // Minimalist-ui warm monochrome palette
@@ -79,4 +49,44 @@ object ImeUiHelper {
             }
         }
     }
+
+    /**
+     * Inline status copy for a successful provider connectivity verification.
+     */
+    fun connectionSuccessMessage(provider: SttProvider): String =
+        "Kết nối ${provider.displayLabel} thành công. Khóa API hợp lệ."
+
+    /**
+     * Inline status copy for a failed provider connectivity verification,
+     * surfacing the native provider diagnostic when one is available.
+     */
+    fun connectionFailureMessage(provider: SttProvider, diagnostic: String?): String {
+        val detail = diagnostic?.trim()?.takeIf { it.isNotEmpty() } ?: "Không rõ nguyên nhân"
+        return "Kết nối ${provider.displayLabel} thất bại: $detail"
+    }
+
+    /**
+     * Guard copy shown before any network call when no credential is configured
+     * (Fail-Fast Transport: no bogus request with a placeholder key).
+     */
+    fun missingApiKeyMessage(provider: SttProvider): String =
+        "Vui lòng nhập khóa API ${provider.displayLabel} trước khi kiểm tra kết nối."
+
+    /** Masks an API key for display, e.g. `gsk_...7890`. */
+    fun maskApiKey(key: String): String =
+        if (key.length > 8) "${key.take(4)}...${key.takeLast(4)}" else "********"
+
+    /**
+     * Formatted status line describing the credential state of a provider card.
+     */
+    fun apiKeyStatusText(provider: SttProvider, key: String, isConfigured: Boolean): String =
+        if (isConfigured) {
+            "${provider.displayLabel} API Key: [Đã lưu] (${maskApiKey(key)})"
+        } else {
+            "Chưa cấu hình ${provider.displayLabel} API Key (sử dụng chế độ mô phỏng)"
+        }
+
+    /** Indicates which STT Provider currently receives dictation. */
+    fun activeProviderText(provider: SttProvider): String =
+        "Đang dùng: ${provider.displayLabel}"
 }
