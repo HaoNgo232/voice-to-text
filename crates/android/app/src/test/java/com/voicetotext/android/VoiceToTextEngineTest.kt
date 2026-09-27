@@ -50,7 +50,7 @@ class VoiceToTextEngineTest {
 
         override fun initEngineWithProvider(provider: String, apiKey: String, model: String?, cacheDir: String): Boolean {
             if (provider != "groq" && provider != "gemini") {
-                throw IllegalStateException("Unsupported STT provider: '$provider'")
+                throw IllegalStateException("Nhà cung cấp STT không được hỗ trợ: '$provider'")
             }
             initialized = true
             lastProvider = provider
@@ -61,15 +61,23 @@ class VoiceToTextEngineTest {
 
         override fun testConnection(provider: String, apiKey: String): Boolean {
             if (apiKey.isBlank()) {
-                throw IllegalStateException("API key is missing or empty")
+                throw IllegalStateException("Khóa API không được để trống")
             }
             if (provider != "groq" && provider != "gemini") {
-                throw IllegalStateException("Unsupported STT provider: '$provider'")
+                throw IllegalStateException("Nhà cung cấp STT không được hỗ trợ: '$provider'")
             }
             if (shouldFailTestConnection) {
                 throw IllegalStateException("Lỗi xác thực khóa API hoặc kết nối mạng")
             }
             return true
+        }
+
+        override fun testGroqConnection(apiKey: String): Boolean {
+            return testConnection("groq", apiKey)
+        }
+
+        override fun testGeminiConnection(apiKey: String): Boolean {
+            return testConnection("gemini", apiKey)
         }
 
         override fun startListening(): Boolean {
@@ -301,7 +309,7 @@ class VoiceToTextEngineTest {
             provider = "unsupported_provider"
         )
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message?.contains("Unsupported STT provider") == true)
+        assertTrue(result.exceptionOrNull()?.message?.contains("không được hỗ trợ") == true)
     }
 
     @Test
@@ -319,7 +327,7 @@ class VoiceToTextEngineTest {
     fun testConnectionFailureReporting() = runTest(testDispatcher) {
         val emptyRes = engine.testConnection("groq", "   ")
         assertTrue(emptyRes.isFailure)
-        assertTrue(emptyRes.exceptionOrNull()?.message?.contains("API key is missing or empty") == true)
+        assertTrue(emptyRes.exceptionOrNull()?.message?.contains("Khóa API không được để trống") == true)
 
         mockBridge.shouldFailTestConnection = true
         val failedRes = engine.testConnection("gemini", "invalid_key")

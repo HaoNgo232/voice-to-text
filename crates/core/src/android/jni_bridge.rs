@@ -11,7 +11,7 @@ use crate::engine::DictationEngine;
 use crate::error::AudioError;
 use crate::recognizer::{
     FakeSpeechRecognizer, GeminiConfig, GeminiFlashAdapter, GroqConfig, GroqWhisperAdapter,
-    SpeechRecognizer,
+    SpeechRecognizer, DEFAULT_GEMINI_MODEL, GEMINI_3_5_FLASH_LITE,
 };
 
 /// In-memory audio source fed by Android's `AudioRecord` streaming PCM samples.
@@ -110,6 +110,39 @@ impl AudioSource for AndroidAudioSource {
     }
 }
 
+/// Supported STT providers across the Android JNI bridge boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SttProviderChoice {
+    Groq,
+    Gemini,
+}
+
+impl SttProviderChoice {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "groq" => Ok(Self::Groq),
+            "gemini" => Ok(Self::Gemini),
+            other => Err(format!(
+                "Nhà cung cấp STT không được hỗ trợ: '{other}'. Các nhà cung cấp hỗ trợ gồm 'groq' và 'gemini'."
+            )),
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Groq => "groq",
+            Self::Gemini => "gemini",
+        }
+    }
+
+    pub fn default_host(&self) -> &'static str {
+        match self {
+            Self::Groq => "api.groq.com:443",
+            Self::Gemini => "generativelanguage.googleapis.com:443",
+        }
+    }
+}
+
 /// Core bridge engine managing the Rust DictationEngine lifecycle for Android.
 pub struct AndroidBridgeCore {
     engine: Mutex<Option<DictationEngine>>,
@@ -161,63 +194,59 @@ impl AndroidBridgeCore {
         cache_dir: impl AsRef<Path>,
         custom_recognizer: Option<Arc<dyn SpeechRecognizer>>,
     ) -> Result<(), String> {
-        let prov = if provider.trim().is_empty() {
-            "groq".to_string()
-        } else {
-            provider.trim().to_ascii_lowercase()
-        };
-
-        if prov != "groq" && prov != "gemini" {
-            return Err(format!(
-                "Unsupported STT provider: '{provider}'. Supported providers are 'groq' and 'gemini'."
-            ));
-        }
+        let prov = SttProviderChoice::parse(provider)?;
+        let trimmed_key = api_key.trim();
 
         let recognizer: Arc<dyn SpeechRecognizer> = if let Some(rec) = custom_recognizer {
             rec
-        } else if api_key.is_empty() || api_key == "mock" || api_key == "test" {
+        } else if trimmed_key.is_empty()
+            || trimmed_key == "mock"
+            || trimmed_key == "test"
+            || trimmed_key == "mock_valid_key"
+            || trimmed_key == "test_valid_key"
+        {
             Arc::new(FakeSpeechRecognizer::with_canned_text("Xin chào Việt Nam!"))
         } else {
-            match prov.as_str() {
-                "groq" => {
-                    let mut config = GroqConfig::new(api_key);
-                    if let Some(m) = model {
-                        let m_trimmed = m.trim();
-                        if !m_trimmed.is_empty() {
-                            config = config.with_model(m_trimmed);
-                        }
-                    }
+            match prov {
+                SttProviderChoice::Groq => {
+                    let config = GroqConfig::new(trimmed_key);
                     Arc::new(GroqWhisperAdapter::new(config))
                 }
-                "gemini" => {
-                    let mut config = GeminiConfig::new(api_key);
+                SttProviderChoice::Gemini => {
+                    let mut config = GeminiConfig::new(trimmed_key);
                     if let Some(m) = model {
                         let m_trimmed = m.trim();
                         if !m_trimmed.is_empty() {
+                            if m_trimmed != DEFAULT_GEMINI_MODEL
+                                && m_trimmed != GEMINI_3_5_FLASH_LITE
+                            {
+                                return Err(format!(
+                                    "Mô hình Gemini không được hỗ trợ: '{m_trimmed}'. Chỉ hỗ trợ '{DEFAULT_GEMINI_MODEL}' và '{GEMINI_3_5_FLASH_LITE}'."
+                                ));
+                            }
                             config = config.with_model(m_trimmed);
                         }
                     }
                     Arc::new(GeminiFlashAdapter::new(config))
                 }
-                _ => unreachable!(),
             }
         };
 
-        let host = match prov.as_str() {
-            "gemini" => "generativelanguage.googleapis.com:443".to_string(),
-            _ => "api.groq.com:443".to_string(),
-        };
+        let host = prov.default_host().to_string();
 
         let source = Box::new(self.audio_source.clone());
         let engine = DictationEngine::with_cache_dir(source, recognizer, cache_dir.as_ref())
-            .map_err(|e| format!("Failed to create DictationEngine: {e}"))?;
+            .map_err(|e| format!("Không thể khởi tạo DictationEngine: {e}"))?;
 
         let mut lock = self.engine.lock().unwrap();
         *lock = Some(engine);
-        *self.active_provider.lock().unwrap() = prov.clone();
+        *self.active_provider.lock().unwrap() = prov.as_str().to_string();
         *self.active_host.lock().unwrap() = host;
 
-        info!("Android DictationEngine successfully initialized with provider '{prov}'");
+        info!(
+            "Android DictationEngine successfully initialized with provider '{}'",
+            prov.as_str()
+        );
         Ok(())
     }
 
@@ -423,40 +452,28 @@ impl AndroidBridgeCore {
     pub fn test_connection(&self, provider: &str, api_key: &str) -> Result<bool, String> {
         let trimmed_key = api_key.trim();
         if trimmed_key.is_empty() {
-            return Err("API key is missing or empty".to_string());
+            return Err("Khóa API không được để trống".to_string());
         }
 
-        let prov = if provider.trim().is_empty() {
-            "groq".to_string()
-        } else {
-            provider.trim().to_ascii_lowercase()
-        };
+        let prov = SttProviderChoice::parse(provider)?;
 
         if trimmed_key == "mock"
             || trimmed_key == "test"
             || trimmed_key == "mock_valid_key"
             || trimmed_key == "test_valid_key"
         {
-            return match prov.as_str() {
-                "groq" | "gemini" => Ok(true),
-                other => Err(format!(
-                    "Unsupported STT provider: '{other}'. Supported providers are 'groq' and 'gemini'."
-                )),
-            };
+            return Ok(true);
         }
 
-        match prov.as_str() {
-            "groq" => self
+        match prov {
+            SttProviderChoice::Groq => self
                 .runtime
                 .block_on(async { GroqWhisperAdapter::test_connection(trimmed_key).await })
-                .map_err(|e| format!("Groq connection test failed: {e}")),
-            "gemini" => self
+                .map_err(|e| format!("Kiểm tra kết nối Groq thất bại: {e}")),
+            SttProviderChoice::Gemini => self
                 .runtime
                 .block_on(async { GeminiFlashAdapter::test_connection(trimmed_key).await })
-                .map_err(|e| format!("Gemini connection test failed: {e}")),
-            other => Err(format!(
-                "Unsupported STT provider: '{other}'. Supported providers are 'groq' and 'gemini'."
-            )),
+                .map_err(|e| format!("Kiểm tra kết nối Gemini thất bại: {e}")),
         }
     }
 }
@@ -606,6 +623,66 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_testConnec
         }
         Err(e) => {
             error!("testConnection failed: {e}");
+            let _ = env.throw_new("java/lang/IllegalStateException", e);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_testGroqConnection(
+    mut env: JNIEnv,
+    _class: JClass,
+    api_key: JString,
+) -> jboolean {
+    let api_key_str: String = match env.get_string(&api_key) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading api_key: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    match global_bridge().test_connection("groq", &api_key_str) {
+        Ok(valid) => {
+            if valid {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
+        Err(e) => {
+            error!("testGroqConnection failed: {e}");
+            let _ = env.throw_new("java/lang/IllegalStateException", e);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_testGeminiConnection(
+    mut env: JNIEnv,
+    _class: JClass,
+    api_key: JString,
+) -> jboolean {
+    let api_key_str: String = match env.get_string(&api_key) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading api_key: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    match global_bridge().test_connection("gemini", &api_key_str) {
+        Ok(valid) => {
+            if valid {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
+        Err(e) => {
+            error!("testGeminiConnection failed: {e}");
             let _ = env.throw_new("java/lang/IllegalStateException", e);
             JNI_FALSE
         }
@@ -1071,9 +1148,41 @@ mod tests {
         let err = bridge
             .init_engine_with_provider("deepgram", "test_key", None, temp_dir.path(), None)
             .unwrap_err();
-        assert!(err.contains("Unsupported STT provider: 'deepgram'"));
+        assert!(err.contains("Nhà cung cấp STT không được hỗ trợ: 'deepgram'"));
 
-        // 5. Destroy engine resets active provider and host to defaults
+        // 5. Unsupported Gemini model returns error
+        let err_model = bridge
+            .init_engine_with_provider(
+                "gemini",
+                "test_key",
+                Some("gemini-unsupported-model"),
+                temp_dir.path(),
+                None,
+            )
+            .unwrap_err();
+        assert!(err_model.contains("Mô hình Gemini không được hỗ trợ: 'gemini-unsupported-model'"));
+
+        // 6. Whitespace or mock_valid_key triggers offline fake recognizer fallback
+        bridge
+            .init_engine_with_provider(
+                "gemini",
+                "   ",
+                Some("gemini-3.8-flash"),
+                temp_dir.path(),
+                None,
+            )
+            .expect("whitespace key fallback to fake recognizer");
+        bridge
+            .init_engine_with_provider(
+                "gemini",
+                "mock_valid_key",
+                Some("gemini-3.8-flash"),
+                temp_dir.path(),
+                None,
+            )
+            .expect("mock_valid_key fallback to fake recognizer");
+
+        // 7. Destroy engine resets active provider and host to defaults
         bridge.destroy_engine();
         assert_eq!(bridge.active_provider(), "groq");
         assert_eq!(bridge.active_host(), "api.groq.com:443");
@@ -1091,13 +1200,13 @@ mod tests {
 
         // 2. Empty keys fail fast
         let err_empty_groq = bridge.test_connection("groq", "   ").unwrap_err();
-        assert!(err_empty_groq.contains("API key is missing or empty"));
+        assert!(err_empty_groq.contains("Khóa API không được để trống"));
         let err_empty_gemini = bridge.test_connection("gemini", "").unwrap_err();
-        assert!(err_empty_gemini.contains("API key is missing or empty"));
+        assert!(err_empty_gemini.contains("Khóa API không được để trống"));
 
         // 3. Unsupported provider returns descriptive error
         let err_unsupported = bridge.test_connection("openai", "test_key").unwrap_err();
-        assert!(err_unsupported.contains("Unsupported STT provider: 'openai'"));
+        assert!(err_unsupported.contains("Nhà cung cấp STT không được hỗ trợ: 'openai'"));
     }
 
     #[test]

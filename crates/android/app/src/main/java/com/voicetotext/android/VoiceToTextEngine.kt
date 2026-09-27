@@ -16,6 +16,10 @@ interface NativeBridgeDelegate {
         VoiceToTextBridge.initEngineWithProvider(provider, apiKey, model, cacheDir)
     fun testConnection(provider: String, apiKey: String): Boolean =
         VoiceToTextBridge.testConnection(provider, apiKey)
+    fun testGroqConnection(apiKey: String): Boolean =
+        VoiceToTextBridge.testGroqConnection(apiKey)
+    fun testGeminiConnection(apiKey: String): Boolean =
+        VoiceToTextBridge.testGeminiConnection(apiKey)
     fun startListening(): Boolean = VoiceToTextBridge.startListening()
     fun writeAudioChunk(pcmBytes: ByteArray): Boolean = VoiceToTextBridge.writeAudioChunk(pcmBytes)
     fun stopAndTranscribe(): String? = VoiceToTextBridge.stopAndTranscribe()
@@ -78,14 +82,30 @@ class VoiceToTextEngine(
     }
 
     /**
-     * Helper to verify Groq API key connectivity.
+     * Helper to verify Groq API key connectivity directly via native bridge.
      */
-    suspend fun testGroqConnection(apiKey: String): Result<Boolean> = testConnection("groq", apiKey)
+    suspend fun testGroqConnection(apiKey: String): Result<Boolean> = withContext(ioDispatcher) {
+        runCatching {
+            val ok = bridge.testGroqConnection(apiKey)
+            if (!ok) {
+                error("Kiểm tra kết nối Groq thất bại")
+            }
+            true
+        }
+    }
 
     /**
-     * Helper to verify Gemini API key connectivity.
+     * Helper to verify Gemini API key connectivity directly via native bridge.
      */
-    suspend fun testGeminiConnection(apiKey: String): Result<Boolean> = testConnection("gemini", apiKey)
+    suspend fun testGeminiConnection(apiKey: String): Result<Boolean> = withContext(ioDispatcher) {
+        runCatching {
+            val ok = bridge.testGeminiConnection(apiKey)
+            if (!ok) {
+                error("Kiểm tra kết nối Gemini thất bại")
+            }
+            true
+        }
+    }
 
     /**
      * Starts listening and capturing microphone audio.

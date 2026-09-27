@@ -76,16 +76,22 @@ object VoiceToTextBridge {
     external fun testConnection(provider: String, apiKey: String): Boolean
 
     /**
-     * Helper to verify Groq API key connectivity.
+     * Verifies API credentials and connectivity for Groq Whisper without starting an audio session.
+     *
+     * @param apiKey Groq API key to verify.
+     * @return true if valid and reachable; throws IllegalStateException on failure.
      */
     @JvmStatic
-    fun testGroqConnection(apiKey: String): Boolean = testConnection("groq", apiKey)
+    external fun testGroqConnection(apiKey: String): Boolean
 
     /**
-     * Helper to verify Gemini API key connectivity.
+     * Verifies API credentials and connectivity for Google Gemini without starting an audio session.
+     *
+     * @param apiKey Gemini API key to verify.
+     * @return true if valid and reachable; throws IllegalStateException on failure.
      */
     @JvmStatic
-    fun testGeminiConnection(apiKey: String): Boolean = testConnection("gemini", apiKey)
+    external fun testGeminiConnection(apiKey: String): Boolean
 
     /**
      * Starts listening and preparing the audio stream buffer.
