@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -74,8 +73,6 @@ open class VoiceInputMethodService : InputMethodService() {
 
     private var mainControlsContainer: LinearLayout? = null
     private var modelPickerContainer: LinearLayout? = null
-    private var modelOptionsListContainer: LinearLayout? = null
-    private var dropDownIconView: ImageView? = null
     internal var isModelPickerVisible: Boolean = false
         private set
 
@@ -160,7 +157,7 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     internal fun checkAndApplySettingsChange() {
-        val currentConfig = runCatching { getPreferences().activeConfig() }.getOrNull() ?: return
+        val currentConfig = getPreferences().activeConfig()
         updateProviderIndicator(currentConfig)
         if (currentConfig != activeProviderConfig) {
             activeProviderConfig = currentConfig
@@ -176,7 +173,7 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     internal fun updateProviderIndicator(config: ActiveProviderConfig) {
-        providerIndicatorView?.text = config.indicatorLabel
+        providerIndicatorView?.text = "${config.indicatorLabel} ▾"
     }
 
     internal fun showModelPicker() {
@@ -194,16 +191,24 @@ open class VoiceInputMethodService : InputMethodService() {
     }
 
     internal fun populateModelOptions() {
-        val container = modelOptionsListContainer ?: return
+        val container = modelPickerContainer ?: return
         container.removeAllViews()
 
-        val currentConfig = activeProviderConfig ?: runCatching { getPreferences().activeConfig() }.getOrNull()
-        val prefs = getPreferences()
         val density = resources.displayMetrics.density
+        val titleView = TextView(this).apply {
+            text = "CHỌN MÔ HÌNH PHIÊN ÂM"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
+            setPadding((4 * density).toInt(), 0, (4 * density).toInt(), (8 * density).toInt())
+        }
+        container.addView(titleView)
+
+        val currentConfig = activeProviderConfig ?: getPreferences().activeConfig()
+        val prefs = getPreferences()
 
         quickModelOptions.forEach { option ->
-            val isSelected = currentConfig != null &&
-                    currentConfig.provider == option.provider &&
+            val isSelected = currentConfig.provider == option.provider &&
                     (option.provider != SttProvider.GEMINI || currentConfig.geminiModel == option.geminiModel)
             val isConfigured = prefs.isConfigured(option.provider)
 
@@ -236,15 +241,15 @@ open class VoiceInputMethodService : InputMethodService() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
-            val titleView = TextView(this).apply {
+            val titleText = TextView(this).apply {
                 text = option.title
                 textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             }
-            textCol.addView(titleView)
+            textCol.addView(titleText)
 
-            val subtitleView = TextView(this).apply {
+            val subtitleText = TextView(this).apply {
                 text = if (isConfigured) {
                     option.subtitle
                 } else {
@@ -253,7 +258,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 textSize = 11f
                 setTextColor(if (isConfigured) ImeUiHelper.COLOR_TEXT_MUTED else ImeUiHelper.COLOR_MIC_ACTIVE_TEXT)
             }
-            textCol.addView(subtitleView)
+            textCol.addView(subtitleText)
             row.addView(textCol)
 
             if (isSelected) {
@@ -511,9 +516,9 @@ open class VoiceInputMethodService : InputMethodService() {
             }
         }
 
-        val initialProviderLabel = (activeProviderConfig ?: runCatching { getPreferences().activeConfig() }.getOrNull())?.indicatorLabel ?: "Groq Whisper"
+        val initialProviderLabel = (activeProviderConfig ?: getPreferences().activeConfig()).indicatorLabel
         providerIndicatorView = TextView(this).apply {
-            text = initialProviderLabel
+            text = "$initialProviderLabel ▾"
             textSize = 12f
             setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
             gravity = Gravity.CENTER_VERTICAL
@@ -525,16 +530,6 @@ open class VoiceInputMethodService : InputMethodService() {
             )
         }
         centerPill.addView(providerIndicatorView)
-
-        val dropDownIcon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_arrow_drop_down)
-            setColorFilter(ImeUiHelper.COLOR_TEXT_MUTED)
-            layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt()).apply {
-                leftMargin = (2 * density).toInt()
-            }
-        }
-        dropDownIconView = dropDownIcon
-        centerPill.addView(dropDownIcon)
 
         // Session Timer display (00:00) embedded cleanly in the center pill
         timerTextView = TextView(this).apply {
@@ -685,61 +680,6 @@ open class VoiceInputMethodService : InputMethodService() {
             )
         }
         modelPickerContainer = pickerContainer
-
-        // Header for Model Picker
-        val pickerHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((4 * density).toInt(), 0, (4 * density).toInt(), (8 * density).toInt())
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        val pickerTitle = TextView(this).apply {
-            text = "CHỌN MÔ HÌNH PHIÊN ÂM"
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        pickerHeader.addView(pickerTitle)
-
-        val pickerCloseBtn = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_close)
-            setColorFilter(ImeUiHelper.COLOR_TEXT_MUTED)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            background = ImeUiHelper.createRoundedDrawable(
-                context = this@VoiceInputMethodService,
-                bgColor = ImeUiHelper.COLOR_BACKGROUND,
-                cornerRadiusDp = 6f,
-                strokeColor = ImeUiHelper.COLOR_BORDER,
-                strokeWidthDp = 1
-            )
-            val closeSize = (28 * density).toInt()
-            val closePad = (6 * density).toInt()
-            setPadding(closePad, closePad, closePad, closePad)
-            layoutParams = LinearLayout.LayoutParams(closeSize, closeSize)
-            contentDescription = "Đóng bảng chọn mô hình"
-            setOnClickListener {
-                hideModelPicker()
-            }
-        }
-        pickerHeader.addView(pickerCloseBtn)
-        pickerContainer.addView(pickerHeader)
-
-        // Container holding the 3 options
-        val optionsList = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        modelOptionsListContainer = optionsList
-        pickerContainer.addView(optionsList)
-
         surfaceCard.addView(pickerContainer)
 
         layout.addView(surfaceCard)
@@ -782,11 +722,9 @@ open class VoiceInputMethodService : InputMethodService() {
         }
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.GONE
-        dropDownIconView?.visibility = View.VISIBLE
         openSettingsButton?.visibility = View.GONE
         inlineRetryButton?.visibility = View.GONE
         isErrorState = false
-        hideModelPicker()
 
         // Re-read dynamic provider configuration in case user updated in MainActivity
         checkAndApplySettingsChange()
@@ -794,13 +732,11 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
-        hideModelPicker()
         cancelDictationSession()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
-        hideModelPicker()
         cancelDictationSession()
     }
 
@@ -809,6 +745,7 @@ open class VoiceInputMethodService : InputMethodService() {
      * resetting recorder, engine, waveform, and timer to idle.
      */
     open fun cancelDictationSession() {
+        hideModelPicker()
         transcriptionJob?.cancel()
         transcriptionJob = null
         isProcessing = false
@@ -1152,7 +1089,6 @@ open class VoiceInputMethodService : InputMethodService() {
 
     private fun startTimer() {
         stopTimer()
-        dropDownIconView?.visibility = View.GONE
         sessionDurationSeconds = 0L
         timerTextView?.text = "%02d:%02d".format(0, 0)
         timerTextView?.visibility = View.VISIBLE
@@ -1169,7 +1105,6 @@ open class VoiceInputMethodService : InputMethodService() {
         timerJob?.cancel()
         timerJob = null
         timerTextView?.visibility = View.GONE
-        dropDownIconView?.visibility = View.VISIBLE
     }
 
     private fun updateMicButtonStyle(isSessionActive: Boolean) {
