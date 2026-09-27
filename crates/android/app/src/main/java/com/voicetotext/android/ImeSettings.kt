@@ -41,6 +41,16 @@ data class ActiveProviderConfig(
 ) {
     /** Model identifier handed to the JNI bridge; only meaningful for Google Gemini. */
     val engineModel: String? get() = if (provider == SttProvider.GEMINI) geminiModel.modelId else null
+
+    /** Short UI indicator label for the active provider and model. */
+    val indicatorLabel: String
+        get() = when (provider) {
+            SttProvider.GROQ -> "Groq Whisper"
+            SttProvider.GEMINI -> when (geminiModel) {
+                GeminiModel.FLASH_LITE -> "Gemini Flash-Lite"
+                GeminiModel.FLASH -> "Gemini Flash"
+            }
+        }
 }
 
 /**

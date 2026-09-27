@@ -5,12 +5,12 @@ Wire the active STT Provider configuration into the live Android Voice IME lifec
 
 **Blocked by:** 03: Android Provider Settings & Model Selection UI
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] `VoiceInputMethodService` reads active `stt_provider`, API key, and model on IME startup and re-initializes engine when settings change
-- [ ] Displays active provider indicator subtly in the IME keyboard header or status bar
-- [ ] Successful dictation with Google Gemini commits verbatim transcribed Vietnamese text into target field via `InputConnection.commitText`
-- [ ] Error messages handle provider-specific diagnostics (e.g. "Lỗi Gemini (429): Quá hạn mức request", "Lỗi mạng", "Khóa API không hợp lệ")
-- [ ] Audio Buffer is safely preserved in local 24h storage and recorded in Transcription History on both success and failure
-- [ ] Single-tap Retry from Transcription History correctly re-invokes the active STT Provider
-- [ ] End-to-end verification confirms clean dictation and IME lifecycle without crashes
+- [x] `VoiceInputMethodService` reads active `stt_provider`, API key, and model on IME startup and re-initializes engine when settings change
+- [x] Displays active provider indicator subtly in the IME keyboard header or status bar
+- [x] Successful dictation with Google Gemini commits verbatim transcribed Vietnamese text into target field via `InputConnection.commitText`
+- [x] Error messages handle provider-specific diagnostics (e.g. "Lỗi Gemini (429): Quá hạn mức request", "Lỗi mạng", "Khóa API không hợp lệ")
+- [x] Audio Buffer is safely preserved in local 24h storage and recorded in Transcription History on both success and failure
+- [x] Single-tap Retry from Transcription History correctly re-invokes the active STT Provider
+- [x] End-to-end verification confirms clean dictation and IME lifecycle without crashes

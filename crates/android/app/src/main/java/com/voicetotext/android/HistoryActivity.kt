@@ -79,11 +79,11 @@ class HistoryActivity : AppCompatActivity() {
 
         buildUi()
 
-        // Initialize engine and load history
+        // Initialize engine with active provider and load history
         val cacheDir = File(cacheDir, "audio_buffer")
-        val apiKey = ImeSettings.getApiKey(this)
+        val config = ImeSettings.preferences(this).activeConfig()
         activityScope.launch {
-            engine.initialize(apiKey = apiKey, cacheDir = cacheDir)
+            engine.initialize(config = config, cacheDir = cacheDir)
             loadHistory()
         }
     }

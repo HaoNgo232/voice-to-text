@@ -74,6 +74,10 @@ open class VoiceInputMethodService : InputMethodService() {
     private var sessionDurationSeconds: Long = 0L
     internal var isErrorState: Boolean = false
     internal var isProcessing: Boolean = false
+    internal var providerIndicatorView: TextView? = null
+    internal var activeProviderConfig: ActiveProviderConfig? = null
+    var customPreferences: ImePreferences? = null
+    private var prefsListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     internal var currentStatus: String = "Sẵn sàng"
         private set
@@ -85,26 +89,56 @@ open class VoiceInputMethodService : InputMethodService() {
         statusTextView?.text = text
     }
 
-    private var activeApiKey: String = ""
-
     companion object {
         private const val TAG = "VoiceIME"
     }
 
-    private fun getApiKey(): String = ImeSettings.getApiKey(this)
+    open fun getPreferences(): ImePreferences = customPreferences ?: ImeSettings.preferences(this)
 
-    open fun isAutoSwitchBackEnabled(): Boolean = ImeSettings.isAutoSwitchBackEnabled(this)
+    open fun isAutoSwitchBackEnabled(): Boolean = getPreferences().isAutoSwitchBack
 
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "VoiceInputMethodService created")
 
-        val cacheDir = File(cacheDir, "audio_buffer")
-        val key = getApiKey()
-        activeApiKey = key
-        scope.launch {
-            engine.initialize(apiKey = key, cacheDir = cacheDir)
+        val cacheDir = try {
+            File(cacheDir, "audio_buffer")
+        } catch (_: Exception) {
+            File(System.getProperty("java.io.tmpdir"), "audio_buffer")
         }
+        val config = getPreferences().activeConfig()
+        activeProviderConfig = config
+        scope.launch {
+            engine.initialize(config, cacheDir)
+        }
+
+        runCatching {
+            val prefs = ImeSettings.getPrefs(this)
+            prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                checkAndApplySettingsChange()
+            }
+            prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        }
+    }
+
+    internal fun checkAndApplySettingsChange() {
+        val currentConfig = runCatching { getPreferences().activeConfig() }.getOrNull() ?: return
+        if (currentConfig != activeProviderConfig) {
+            activeProviderConfig = currentConfig
+            updateProviderIndicator(currentConfig)
+            val cacheDir = try {
+                File(cacheDir, "audio_buffer")
+            } catch (_: Exception) {
+                File(System.getProperty("java.io.tmpdir"), "audio_buffer")
+            }
+            scope.launch {
+                engine.initialize(currentConfig, cacheDir)
+            }
+        }
+    }
+
+    internal fun updateProviderIndicator(config: ActiveProviderConfig) {
+        providerIndicatorView?.text = config.indicatorLabel
     }
 
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
@@ -195,6 +229,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         val density = resources.displayMetrics.density
+        val dp4 = (4 * density).toInt()
         val dp8 = (8 * density).toInt()
         val dp12 = (12 * density).toInt()
         val dp16 = (16 * density).toInt()
@@ -277,6 +312,33 @@ open class VoiceInputMethodService : InputMethodService() {
             }
         }
         topRow.addView(switchButton)
+
+        // Subtle Active Provider Indicator chip
+        val initialProviderLabel = (activeProviderConfig ?: runCatching { getPreferences().activeConfig() }.getOrNull())?.indicatorLabel ?: "Groq Whisper"
+        providerIndicatorView = TextView(this).apply {
+            text = initialProviderLabel
+            textSize = 11f
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
+            gravity = Gravity.CENTER_VERTICAL
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_BACKGROUND,
+                cornerRadiusDp = 6f,
+                strokeColor = ImeUiHelper.COLOR_BORDER,
+                strokeWidthDp = 1
+            )
+            setPadding(dp8, dp4, dp8, dp4)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                leftMargin = dp8
+            }
+            setOnClickListener {
+                openMainActivityForPermission()
+            }
+        }
+        topRow.addView(providerIndicatorView)
 
         // Spacer to push timer to the right
         val flexSpacer = View(this).apply {
@@ -444,13 +506,20 @@ open class VoiceInputMethodService : InputMethodService() {
         inlineRetryButton?.visibility = View.GONE
         isErrorState = false
 
-        // Re-read dynamic API key configuration in case user updated in MainActivity
-        val currentKey = getApiKey()
-        if (currentKey != activeApiKey) {
-            activeApiKey = currentKey
-            val cacheDir = File(cacheDir, "audio_buffer")
-            scope.launch {
-                engine.initialize(apiKey = currentKey, cacheDir = cacheDir)
+        // Re-read dynamic provider configuration in case user updated in MainActivity
+        val currentConfig = runCatching { getPreferences().activeConfig() }.getOrNull()
+        if (currentConfig != null) {
+            updateProviderIndicator(currentConfig)
+            if (currentConfig != activeProviderConfig) {
+                activeProviderConfig = currentConfig
+                val cacheDir = try {
+                    File(cacheDir, "audio_buffer")
+                } catch (_: Exception) {
+                    File(System.getProperty("java.io.tmpdir"), "audio_buffer")
+                }
+                scope.launch {
+                    engine.initialize(currentConfig, cacheDir)
+                }
             }
         }
     }
@@ -727,7 +796,13 @@ open class VoiceInputMethodService : InputMethodService() {
 
     internal fun formatUserFriendlyError(rawMessage: String?, fallbackError: String): String {
         val errorMsg = rawMessage?.takeIf { it.isNotBlank() } ?: fallbackError
+        val currentProvider = activeProviderConfig?.provider ?: SttProvider.DEFAULT
+        return formatUserFriendlyError(errorMsg, currentProvider)
+    }
+
+    internal fun formatUserFriendlyError(errorMsg: String, provider: SttProvider): String {
         return when {
+            // Audio encoding & Opus errors
             errorMsg.contains("Audio encoding error", ignoreCase = true) ||
             errorMsg.contains("Opus encoding failed", ignoreCase = true) ||
             errorMsg.contains("Opus", ignoreCase = true) -> {
@@ -738,21 +813,65 @@ open class VoiceInputMethodService : InputMethodService() {
                     "Lỗi nén âm thanh: Không thể nén Opus"
                 }
             }
-            errorMsg.contains("API key is missing", ignoreCase = true) ->
+
+            // Rate limit (HTTP 429)
+            errorMsg.contains("429") || errorMsg.contains("rate limit", ignoreCase = true) -> {
+                if (errorMsg.contains("Gemini", ignoreCase = true) || provider == SttProvider.GEMINI) {
+                    "Lỗi Gemini (429): Quá hạn mức request"
+                } else {
+                    "Lỗi Groq (429): Quá hạn mức request"
+                }
+            }
+
+            // Invalid API key / Authentication error
+            errorMsg.contains("invalid key", ignoreCase = true) ||
+            errorMsg.contains("authentication error", ignoreCase = true) ||
+            errorMsg.contains("API_KEY_INVALID", ignoreCase = true) ||
+            errorMsg.contains("Khóa API không hợp lệ", ignoreCase = true) ||
+            errorMsg.contains("HTTP 401", ignoreCase = true) ||
+            errorMsg.contains("HTTP 403", ignoreCase = true) -> {
+                "Khóa API không hợp lệ"
+            }
+
+            // API key is missing
+            errorMsg.contains("API key is missing", ignoreCase = true) ||
+            errorMsg.contains("chưa cấu hình api key", ignoreCase = true) -> {
                 "Chưa cấu hình API Key. Vui lòng mở Cài đặt."
+            }
+
+            // Network / timeout / connection failure
             errorMsg.contains("HTTP client error", ignoreCase = true) ||
             errorMsg.contains("timeout", ignoreCase = true) ||
-            errorMsg.contains("connect error", ignoreCase = true) ->
-                "Lỗi mạng: Không thể kết nối tới máy chủ Groq. Vui lòng thử lại."
+            errorMsg.contains("connect error", ignoreCase = true) ||
+            errorMsg.contains("Gateway Timeout", ignoreCase = true) ||
+            errorMsg.contains("timed out", ignoreCase = true) -> {
+                if (errorMsg.contains("Gemini", ignoreCase = true) || provider == SttProvider.GEMINI) {
+                    "Lỗi mạng: Không thể kết nối tới Google Gemini. Vui lòng thử lại."
+                } else {
+                    "Lỗi mạng: Không thể kết nối tới máy chủ Groq. Vui lòng thử lại."
+                }
+            }
+
+            // Gemini Safety / Prompt blocks
+            errorMsg.contains("prompt blocked", ignoreCase = true) -> {
+                val reason = errorMsg.substringAfter("prompt blocked:", "").trim()
+                if (reason.isNotEmpty()) "Nội dung âm thanh bị Gemini chặn: $reason" else "Nội dung âm thanh bị Gemini chặn"
+            }
+            errorMsg.contains("candidate blocked", ignoreCase = true) -> {
+                val reason = errorMsg.substringAfter("finish reason:", "").trim()
+                if (reason.isNotEmpty()) "Phản hồi Gemini bị chặn: $reason" else "Phản hồi Gemini bị chặn"
+            }
+
+            // Generic error message sanitization
             else -> {
                 var clean = errorMsg.trim()
                 while (clean.startsWith("Transcription failed:", ignoreCase = true) ||
-                       clean.startsWith("Speech recognition error:", ignoreCase = true)) {
+                       clean.startsWith("Speech recognition error:", ignoreCase = true) ||
+                       clean.startsWith("Speech recognition API error:", ignoreCase = true) ||
+                       clean.startsWith("Speech recognition API error", ignoreCase = true)) {
                     clean = clean.substringAfter(':').trim()
                 }
-                if (clean.startsWith("Lỗi:")) {
-                    clean
-                } else if (clean.startsWith("Lỗi phiên âm:")) {
+                if (clean.startsWith("Lỗi")) {
                     clean
                 } else {
                     "Lỗi phiên âm: $clean"
@@ -918,6 +1037,11 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        prefsListener?.let {
+            runCatching {
+                ImeSettings.getPrefs(this).unregisterOnSharedPreferenceChangeListener(it)
+            }
+        }
         cancelDictationSession()
         engine.destroy()
         scope.cancel()

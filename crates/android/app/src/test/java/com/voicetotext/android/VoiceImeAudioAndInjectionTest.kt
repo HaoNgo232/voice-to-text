@@ -945,6 +945,179 @@ class VoiceImeAudioAndInjectionTest {
         assertTrue("requestHideSelf must be called", hideRequested)
         assertNotNull("Intent must be launched", startedIntent)
     }
+
+    @Test
+    fun testActiveProviderConfigReadOnStartupAndEngineInitializedWithProviderAndModel() = runTest(testDispatcher) {
+        val store = FakePreferenceStore(
+            initialStrings = mapOf(
+                ImeSettings.KEY_STT_PROVIDER to "gemini",
+                ImeSettings.KEY_GEMINI_API_KEY to "gemini-secret-xyz",
+                ImeSettings.KEY_GEMINI_MODEL to "gemini-3.5-flash-lite"
+            )
+        )
+        val customPrefs = ImePreferences(store)
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.customPreferences = customPrefs
+        service.engine = engine
+
+        service.onCreate()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue("Bridge must be initialized", mockBridge.initialized)
+        assertEquals("gemini", mockBridge.lastProvider)
+        assertEquals("gemini-secret-xyz", mockBridge.lastApiKey)
+        assertEquals("gemini-3.5-flash-lite", mockBridge.lastModel)
+        assertEquals("Gemini Flash-Lite", service.activeProviderConfig?.indicatorLabel)
+    }
+
+    @Test
+    fun testProviderIndicatorDisplaysCorrectLabelForGroqAndGeminiModels() {
+        val groqConfig = ActiveProviderConfig(SttProvider.GROQ, "key", GeminiModel.DEFAULT)
+        assertEquals("Groq Whisper", groqConfig.indicatorLabel)
+
+        val geminiFlash = ActiveProviderConfig(SttProvider.GEMINI, "key", GeminiModel.FLASH)
+        assertEquals("Gemini Flash", geminiFlash.indicatorLabel)
+
+        val geminiFlashLite = ActiveProviderConfig(SttProvider.GEMINI, "key", GeminiModel.FLASH_LITE)
+        assertEquals("Gemini Flash-Lite", geminiFlashLite.indicatorLabel)
+    }
+
+    @Test
+    fun testSettingsChangeTriggersEngineReinitializationAndUpdatesIndicator() = runTest(testDispatcher) {
+        val store = FakePreferenceStore(
+            initialStrings = mapOf(
+                ImeSettings.KEY_STT_PROVIDER to "groq",
+                ImeSettings.KEY_GROQ_API_KEY to "groq-key-1"
+            )
+        )
+        val customPrefs = ImePreferences(store)
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.customPreferences = customPrefs
+        service.engine = engine
+
+        service.onCreate()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("groq", mockBridge.lastProvider)
+        assertEquals("groq-key-1", mockBridge.lastApiKey)
+        assertEquals("Groq Whisper", service.activeProviderConfig?.indicatorLabel)
+
+        // User updates settings in MainActivity: switches to Gemini Flash
+        store.putString(ImeSettings.KEY_STT_PROVIDER, "gemini")
+        store.putString(ImeSettings.KEY_GEMINI_API_KEY, "gemini-key-2")
+        store.putString(ImeSettings.KEY_GEMINI_MODEL, "gemini-3.8-flash")
+
+        // User returns to text field -> onStartInputView is called
+        service.onStartInputView(android.view.inputmethod.EditorInfo(), false)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("gemini", mockBridge.lastProvider)
+        assertEquals("gemini-key-2", mockBridge.lastApiKey)
+        assertEquals("gemini-3.8-flash", mockBridge.lastModel)
+        assertEquals("Gemini Flash", service.activeProviderConfig?.indicatorLabel)
+    }
+
+    @Test
+    fun testProviderSpecificErrorDiagnostics() {
+        val service = VoiceInputMethodService()
+
+        // 1. Gemini rate limit exceeded (HTTP 429)
+        val geminiRateLimitMsg = "Speech recognition API error (HTTP 429): Gemini rate limit exceeded (HTTP 429): Resource has been exhausted"
+        assertEquals(
+            "Lỗi Gemini (429): Quá hạn mức request",
+            service.formatUserFriendlyError(geminiRateLimitMsg, SttProvider.GEMINI)
+        )
+
+        // 2. Groq rate limit exceeded (HTTP 429)
+        val groqRateLimitMsg = "Speech recognition API error (HTTP 429): Rate limit reached for model whisper-large-v3-turbo"
+        assertEquals(
+            "Lỗi Groq (429): Quá hạn mức request",
+            service.formatUserFriendlyError(groqRateLimitMsg, SttProvider.GROQ)
+        )
+
+        // 3. Gemini invalid API key or auth error
+        val geminiAuthError = "Gemini invalid key or authentication error (HTTP 400): API key not valid. Please pass a valid API key."
+        assertEquals(
+            "Khóa API không hợp lệ",
+            service.formatUserFriendlyError(geminiAuthError, SttProvider.GEMINI)
+        )
+
+        // 4. Groq invalid API key (HTTP 401)
+        val groqAuthError = "Speech recognition API error (HTTP 401): Invalid API Key"
+        assertEquals(
+            "Khóa API không hợp lệ",
+            service.formatUserFriendlyError(groqAuthError, SttProvider.GROQ)
+        )
+
+        // 5. Gemini Network / Timeout error
+        val geminiTimeout = "HTTP client error: timed out waiting for generativelanguage.googleapis.com"
+        assertEquals(
+            "Lỗi mạng: Không thể kết nối tới Google Gemini. Vui lòng thử lại.",
+            service.formatUserFriendlyError(geminiTimeout, SttProvider.GEMINI)
+        )
+
+        // 6. Gemini Prompt Blocked
+        val promptBlocked = "Speech recognition error: Gemini prompt blocked: SAFETY"
+        assertEquals(
+            "Nội dung âm thanh bị Gemini chặn: SAFETY",
+            service.formatUserFriendlyError(promptBlocked, SttProvider.GEMINI)
+        )
+
+        // 7. Gemini Candidate Blocked
+        val candidateBlocked = "Speech recognition error: Gemini candidate blocked or incomplete with finish reason: RECITATION"
+        assertEquals(
+            "Phản hồi Gemini bị chặn: RECITATION",
+            service.formatUserFriendlyError(candidateBlocked, SttProvider.GEMINI)
+        )
+    }
+
+    @Test
+    fun testGeminiDictationVerbatimCommit() = runTest(testDispatcher) {
+        val fakeIc = FakeInputConnection()
+        val store = FakePreferenceStore(
+            initialStrings = mapOf(
+                ImeSettings.KEY_STT_PROVIDER to "gemini",
+                ImeSettings.KEY_GEMINI_API_KEY to "gemini-valid-key",
+                ImeSettings.KEY_GEMINI_MODEL to "gemini-3.8-flash"
+            )
+        )
+        val customPrefs = ImePreferences(store)
+        val service = object : VoiceInputMethodService() {
+            override fun getCurrentInputConnection(): android.view.inputmethod.InputConnection? = fakeIc.instance
+            override fun getSystemService(name: String): Any? = null
+            override fun hasRecordAudioPermission(): Boolean = true
+            override fun isAutoSwitchBackEnabled(): Boolean = false
+        }
+        service.customPreferences = customPrefs
+        service.engine = engine
+        service.audioRecorder = fakeRecorder
+
+        service.onCreate()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Start session
+        service.startDictationSession()
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(fakeRecorder.isCapturing())
+
+        // Feed speech
+        fakeRecorder.emitChunk(byteArrayOf(1, 2, 3, 4))
+        mockBridge.mockTranscript = "Xin chào tôi đang thử nghiệm nhận diện giọng nói qua Google Gemini Flash."
+
+        // Stop session and transcribe
+        service.stopAndTranscribeSession()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(
+            "Xin chào tôi đang thử nghiệm nhận diện giọng nói qua Google Gemini Flash.",
+            fakeIc.committedText
+        )
+        assertEquals("Đã chèn văn bản", service.currentStatus)
+    }
 }
 
 

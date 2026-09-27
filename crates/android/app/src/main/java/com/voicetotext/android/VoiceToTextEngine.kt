@@ -69,6 +69,19 @@ class VoiceToTextEngine(
     }
 
     /**
+     * Initializes the native engine with a resolved [ActiveProviderConfig].
+     */
+    suspend fun initialize(
+        config: ActiveProviderConfig,
+        cacheDir: File
+    ): Result<Unit> = initialize(
+        apiKey = config.apiKey,
+        cacheDir = cacheDir,
+        provider = config.provider.preferenceValue,
+        model = config.engineModel
+    )
+
+    /**
      * Verifies API credentials and connectivity for the specified provider ("groq" or "gemini").
      */
     suspend fun testConnection(provider: String, apiKey: String): Result<Boolean> = withContext(ioDispatcher) {

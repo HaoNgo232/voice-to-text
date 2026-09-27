@@ -61,14 +61,22 @@ class HistoryFeatureTest {
         var retriedId: String? = null
         var deletedId: String? = null
         var allCleared: Boolean = false
+        var lastProvider: String? = null
+        var lastApiKey: String? = null
+        var lastModel: String? = null
 
         override fun initEngine(apiKey: String, cacheDir: String): Boolean {
             initialized = true
+            lastProvider = "groq"
+            lastApiKey = apiKey
             return true
         }
 
         override fun initEngineWithProvider(provider: String, apiKey: String, model: String?, cacheDir: String): Boolean {
             initialized = true
+            lastProvider = provider
+            lastApiKey = apiKey
+            lastModel = model
             return true
         }
 
@@ -189,5 +197,26 @@ class HistoryFeatureTest {
             audioPlayer.release()
             tempAudio.delete()
         }
+    }
+
+    @Test
+    fun testHistoryInitWithActiveProviderConfigAndRetryDispatchesToActiveProvider() = runTest(testDispatcher) {
+        val config = ActiveProviderConfig(
+            provider = SttProvider.GEMINI,
+            apiKey = "gemini-history-key",
+            geminiModel = GeminiModel.FLASH
+        )
+        val tempDir = File("/tmp/history_cache")
+        val initRes = engine.initialize(config = config, cacheDir = tempDir)
+        assertTrue(initRes.isSuccess)
+
+        assertEquals("gemini", mockBridge.lastProvider)
+        assertEquals("gemini-history-key", mockBridge.lastApiKey)
+        assertEquals("gemini-3.8-flash", mockBridge.lastModel)
+
+        val retryRes = engine.retrySession("rec-2")
+        assertTrue(retryRes.isSuccess)
+        assertEquals("Văn bản đã nhận diện lại", retryRes.getOrThrow())
+        assertEquals("rec-2", mockBridge.retriedId)
     }
 }
