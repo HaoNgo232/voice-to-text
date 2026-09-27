@@ -1118,6 +1118,118 @@ class VoiceImeAudioAndInjectionTest {
         )
         assertEquals("Đã chèn văn bản", service.currentStatus)
     }
+
+    @Test
+    fun testQuickModelOptionListMatchesSupportedConfigurations() {
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        val options = service.quickModelOptions
+        assertEquals(3, options.size)
+        assertEquals(SttProvider.GEMINI, options[0].provider)
+        assertEquals(GeminiModel.FLASH_LITE, options[0].geminiModel)
+        assertEquals("Gemini Flash-Lite", options[0].title)
+
+        assertEquals(SttProvider.GEMINI, options[1].provider)
+        assertEquals(GeminiModel.FLASH, options[1].geminiModel)
+        assertEquals("Gemini Flash", options[1].title)
+
+        assertEquals(SttProvider.GROQ, options[2].provider)
+        assertNull(options[2].geminiModel)
+        assertEquals("Groq Whisper", options[2].title)
+    }
+
+    @Test
+    fun testSelectQuickModelSwitchesProviderAndModelAndReinitializesEngine() = runTest(testDispatcher) {
+        val store = FakePreferenceStore(
+            initialStrings = mapOf(
+                ImeSettings.KEY_STT_PROVIDER to "groq",
+                ImeSettings.KEY_GROQ_API_KEY to "groq-key-initial",
+                ImeSettings.KEY_GEMINI_API_KEY to "gemini-key-valid",
+                ImeSettings.KEY_GEMINI_MODEL to "gemini-3.8-flash"
+            )
+        )
+        val customPrefs = ImePreferences(store)
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.customPreferences = customPrefs
+        service.engine = engine
+
+        service.onCreate()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("groq", mockBridge.lastProvider)
+        assertEquals("Groq Whisper", service.activeProviderConfig?.indicatorLabel)
+
+        // Select Gemini Flash-Lite via quick switcher
+        val flashLiteOption = service.quickModelOptions.first { it.geminiModel == GeminiModel.FLASH_LITE }
+        service.selectQuickModel(flashLiteOption)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(SttProvider.GEMINI, customPrefs.sttProvider)
+        assertEquals(GeminiModel.FLASH_LITE, customPrefs.geminiModel)
+        assertEquals("gemini", mockBridge.lastProvider)
+        assertEquals("gemini-3.5-flash-lite", mockBridge.lastModel)
+        assertEquals("gemini-key-valid", mockBridge.lastApiKey)
+        assertEquals("Gemini Flash-Lite", service.activeProviderConfig?.indicatorLabel)
+        assertEquals("Đã chuyển sang Gemini Flash-Lite", service.currentStatus)
+        assertFalse("Model picker must be hidden after selection", service.isModelPickerVisible)
+    }
+
+    @Test
+    fun testSelectQuickModelWithoutApiKeyDoesNotSwitchAndPreservesActiveProvider() = runTest(testDispatcher) {
+        val store = FakePreferenceStore(
+            initialStrings = mapOf(
+                ImeSettings.KEY_STT_PROVIDER to "groq",
+                ImeSettings.KEY_GROQ_API_KEY to "groq-key-initial"
+                // No Gemini API key configured
+            )
+        )
+        val customPrefs = ImePreferences(store)
+        var settingsOpened = false
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+            override fun openSettingsActivity() {
+                settingsOpened = true
+            }
+        }
+        service.customPreferences = customPrefs
+        service.engine = engine
+
+        service.onCreate()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals("groq", mockBridge.lastProvider)
+
+        val flashLiteOption = service.quickModelOptions.first { it.geminiModel == GeminiModel.FLASH_LITE }
+        service.selectQuickModel(flashLiteOption)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue("Settings must be opened when key is missing", settingsOpened)
+        assertEquals("groq", mockBridge.lastProvider)
+        assertEquals(SttProvider.GROQ, customPrefs.sttProvider)
+    }
+
+    @Test
+    fun testShowModelPickerIgnoredWhileRecording() {
+        val fakeRecorder = FakeAudioCaptureRecorder()
+        val service = object : VoiceInputMethodService() {
+            override fun getSystemService(name: String): Any? = null
+        }
+        service.audioRecorder = fakeRecorder
+
+        fakeRecorder.capturing = true
+        service.showModelPicker()
+        assertFalse("Picker must not be shown while recording", service.isModelPickerVisible)
+
+        fakeRecorder.capturing = false
+        service.showModelPicker()
+        assertTrue("Picker must be shown when idle", service.isModelPickerVisible)
+
+        service.hideModelPicker()
+        assertFalse("Picker must be hidden after hideModelPicker", service.isModelPickerVisible)
+    }
 }
 
 

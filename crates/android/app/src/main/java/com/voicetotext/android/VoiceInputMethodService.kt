@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -70,6 +71,41 @@ open class VoiceInputMethodService : InputMethodService() {
     private var switchButton: ImageButton? = null
     internal var historyButton: ImageButton? = null
     private var openSettingsButton: Button? = null
+
+    private var mainControlsContainer: LinearLayout? = null
+    private var modelPickerContainer: LinearLayout? = null
+    private var modelOptionsListContainer: LinearLayout? = null
+    private var dropDownIconView: ImageView? = null
+    internal var isModelPickerVisible: Boolean = false
+        private set
+
+    data class QuickModelOption(
+        val provider: SttProvider,
+        val geminiModel: GeminiModel?,
+        val title: String,
+        val subtitle: String
+    )
+
+    internal val quickModelOptions = listOf(
+        QuickModelOption(
+            provider = SttProvider.GEMINI,
+            geminiModel = GeminiModel.FLASH_LITE,
+            title = "Gemini Flash-Lite",
+            subtitle = "gemini-3.5-flash-lite · Phản hồi nhanh, chính xác"
+        ),
+        QuickModelOption(
+            provider = SttProvider.GEMINI,
+            geminiModel = GeminiModel.FLASH,
+            title = "Gemini Flash",
+            subtitle = "gemini-3.8-flash · Phân tích sâu, chất lượng cao"
+        ),
+        QuickModelOption(
+            provider = SttProvider.GROQ,
+            geminiModel = null,
+            title = "Groq Whisper",
+            subtitle = "whisper-large-v3-turbo · Tốc độ cao qua Groq Cloud"
+        )
+    )
 
     private var timerJob: Job? = null
     internal var transcriptionJob: Job? = null
@@ -141,6 +177,119 @@ open class VoiceInputMethodService : InputMethodService() {
 
     internal fun updateProviderIndicator(config: ActiveProviderConfig) {
         providerIndicatorView?.text = config.indicatorLabel
+    }
+
+    internal fun showModelPicker() {
+        if (audioRecorder.isCapturing() || isProcessing) return
+        isModelPickerVisible = true
+        populateModelOptions()
+        mainControlsContainer?.visibility = View.GONE
+        modelPickerContainer?.visibility = View.VISIBLE
+    }
+
+    internal fun hideModelPicker() {
+        isModelPickerVisible = false
+        modelPickerContainer?.visibility = View.GONE
+        mainControlsContainer?.visibility = View.VISIBLE
+    }
+
+    internal fun populateModelOptions() {
+        val container = modelOptionsListContainer ?: return
+        container.removeAllViews()
+
+        val currentConfig = activeProviderConfig ?: runCatching { getPreferences().activeConfig() }.getOrNull()
+        val prefs = getPreferences()
+        val density = resources.displayMetrics.density
+
+        quickModelOptions.forEach { option ->
+            val isSelected = currentConfig != null &&
+                    currentConfig.provider == option.provider &&
+                    (option.provider != SttProvider.GEMINI || currentConfig.geminiModel == option.geminiModel)
+            val isConfigured = prefs.isConfigured(option.provider)
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ImeUiHelper.createRoundedDrawable(
+                    context = this@VoiceInputMethodService,
+                    bgColor = if (isSelected) ImeUiHelper.COLOR_BACKGROUND else ImeUiHelper.COLOR_SURFACE,
+                    cornerRadiusDp = 8f,
+                    strokeColor = if (isSelected) ImeUiHelper.COLOR_BORDER else null,
+                    strokeWidthDp = if (isSelected) 1 else 0
+                )
+                val padH = (12 * density).toInt()
+                val padV = (8 * density).toInt()
+                setPadding(padH, padV, padH, padV)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (4 * density).toInt()
+                }
+                setOnClickListener {
+                    selectQuickModel(option)
+                }
+            }
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val titleView = TextView(this).apply {
+                text = option.title
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(ImeUiHelper.COLOR_TEXT_PRIMARY)
+            }
+            textCol.addView(titleView)
+
+            val subtitleView = TextView(this).apply {
+                text = if (isConfigured) {
+                    option.subtitle
+                } else {
+                    "${option.subtitle}\n(Chưa cấu hình API key - chạm để nhập)"
+                }
+                textSize = 11f
+                setTextColor(if (isConfigured) ImeUiHelper.COLOR_TEXT_MUTED else ImeUiHelper.COLOR_MIC_ACTIVE_TEXT)
+            }
+            textCol.addView(subtitleView)
+            row.addView(textCol)
+
+            if (isSelected) {
+                val checkView = ImageView(this).apply {
+                    setImageResource(R.drawable.ic_check)
+                    setColorFilter(ImeUiHelper.COLOR_TEXT_PRIMARY)
+                    layoutParams = LinearLayout.LayoutParams((18 * density).toInt(), (18 * density).toInt()).apply {
+                        leftMargin = (8 * density).toInt()
+                    }
+                }
+                row.addView(checkView)
+            }
+
+            container.addView(row)
+        }
+    }
+
+    internal fun selectQuickModel(option: QuickModelOption) {
+        val prefs = getPreferences()
+        if (!prefs.isConfigured(option.provider)) {
+            runCatching {
+                Toast.makeText(this, "Vui lòng nhập API key cho ${option.title} trong Cài đặt", Toast.LENGTH_SHORT).show()
+            }
+            openSettingsActivity()
+            return
+        }
+
+        prefs.sttProvider = option.provider
+        if (option.geminiModel != null) {
+            prefs.geminiModel = option.geminiModel
+        }
+        checkAndApplySettingsChange()
+        isErrorState = false
+        inlineRetryButton?.visibility = View.GONE
+        hideModelPicker()
+        updateStatusText("Đã chuyển sang ${option.title}")
     }
 
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
@@ -315,7 +464,11 @@ open class VoiceInputMethodService : InputMethodService() {
             contentDescription = "Quay lại bàn phím chính"
             layoutParams = LinearLayout.LayoutParams(btnSize, btnSize)
             setOnClickListener {
-                switchToPreviousKeyboard(fallbackToPicker = true)
+                if (isModelPickerVisible) {
+                    hideModelPicker()
+                } else {
+                    switchToPreviousKeyboard(fallbackToPicker = true)
+                }
             }
         }
         topRow.addView(switchButton)
@@ -337,13 +490,24 @@ open class VoiceInputMethodService : InputMethodService() {
                 strokeColor = ImeUiHelper.COLOR_BORDER,
                 strokeWidthDp = 1
             )
-            setPadding((14 * density).toInt(), 0, (14 * density).toInt(), 0)
+            setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 btnSize
             )
             setOnClickListener {
+                if (audioRecorder.isCapturing() || isProcessing) {
+                    return@setOnClickListener
+                }
+                if (isModelPickerVisible) {
+                    hideModelPicker()
+                } else {
+                    showModelPicker()
+                }
+            }
+            setOnLongClickListener {
                 openSettingsActivity()
+                true
             }
         }
 
@@ -362,6 +526,16 @@ open class VoiceInputMethodService : InputMethodService() {
         }
         centerPill.addView(providerIndicatorView)
 
+        val dropDownIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_arrow_drop_down)
+            setColorFilter(ImeUiHelper.COLOR_TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt()).apply {
+                leftMargin = (2 * density).toInt()
+            }
+        }
+        dropDownIconView = dropDownIcon
+        centerPill.addView(dropDownIcon)
+
         // Session Timer display (00:00) embedded cleanly in the center pill
         timerTextView = TextView(this).apply {
             text = "00:00"
@@ -374,7 +548,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                leftMargin = (8 * density).toInt()
+                leftMargin = (6 * density).toInt()
             }
         }
         centerPill.addView(timerTextView)
@@ -409,6 +583,17 @@ open class VoiceInputMethodService : InputMethodService() {
 
         surfaceCard.addView(topRow)
 
+        // Main Dictation Controls (Status, Waveform, Mic Button, Retry)
+        val mainControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        mainControlsContainer = mainControls
+
         // Status text display
         statusTextView = TextView(this).apply {
             text = "Sẵn sàng"
@@ -417,7 +602,7 @@ open class VoiceInputMethodService : InputMethodService() {
             gravity = Gravity.CENTER
             setPadding(0, dp8, 0, dp8)
         }
-        surfaceCard.addView(statusTextView)
+        mainControls.addView(statusTextView)
 
         // Open settings / permission button (hidden by default, shown if permission missing)
         openSettingsButton = Button(this).apply {
@@ -437,7 +622,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 openMainActivityForPermission()
             }
         }
-        surfaceCard.addView(openSettingsButton)
+        mainControls.addView(openSettingsButton)
 
         // Live Waveform visualization canvas
         waveformView = WaveformView(this).apply {
@@ -448,7 +633,7 @@ open class VoiceInputMethodService : InputMethodService() {
                 bottomMargin = dp12
             }
         }
-        surfaceCard.addView(waveformView)
+        mainControls.addView(waveformView)
 
         // Center Microphone Dictation Button with Dual-Activation
         micButton = Button(this).apply {
@@ -459,7 +644,7 @@ open class VoiceInputMethodService : InputMethodService() {
             }
         }
         updateMicButtonStyle(isSessionActive = false)
-        surfaceCard.addView(micButton)
+        mainControls.addView(micButton)
 
         // Independent inline retry button displayed on transcription error
         inlineRetryButton = Button(this).apply {
@@ -485,7 +670,77 @@ open class VoiceInputMethodService : InputMethodService() {
                 retryLastTranscription()
             }
         }
-        surfaceCard.addView(inlineRetryButton)
+        mainControls.addView(inlineRetryButton)
+
+        surfaceCard.addView(mainControls)
+
+        // Inline Quick Model Picker Container (hidden by default)
+        val pickerContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp8, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        modelPickerContainer = pickerContainer
+
+        // Header for Model Picker
+        val pickerHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((4 * density).toInt(), 0, (4 * density).toInt(), (8 * density).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val pickerTitle = TextView(this).apply {
+            text = "CHỌN MÔ HÌNH PHIÊN ÂM"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(ImeUiHelper.COLOR_TEXT_MUTED)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        pickerHeader.addView(pickerTitle)
+
+        val pickerCloseBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(ImeUiHelper.COLOR_TEXT_MUTED)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = ImeUiHelper.createRoundedDrawable(
+                context = this@VoiceInputMethodService,
+                bgColor = ImeUiHelper.COLOR_BACKGROUND,
+                cornerRadiusDp = 6f,
+                strokeColor = ImeUiHelper.COLOR_BORDER,
+                strokeWidthDp = 1
+            )
+            val closeSize = (28 * density).toInt()
+            val closePad = (6 * density).toInt()
+            setPadding(closePad, closePad, closePad, closePad)
+            layoutParams = LinearLayout.LayoutParams(closeSize, closeSize)
+            contentDescription = "Đóng bảng chọn mô hình"
+            setOnClickListener {
+                hideModelPicker()
+            }
+        }
+        pickerHeader.addView(pickerCloseBtn)
+        pickerContainer.addView(pickerHeader)
+
+        // Container holding the 3 options
+        val optionsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        modelOptionsListContainer = optionsList
+        pickerContainer.addView(optionsList)
+
+        surfaceCard.addView(pickerContainer)
 
         layout.addView(surfaceCard)
 
@@ -527,9 +782,11 @@ open class VoiceInputMethodService : InputMethodService() {
         }
         timerTextView?.text = "00:00"
         timerTextView?.visibility = View.GONE
+        dropDownIconView?.visibility = View.VISIBLE
         openSettingsButton?.visibility = View.GONE
         inlineRetryButton?.visibility = View.GONE
         isErrorState = false
+        hideModelPicker()
 
         // Re-read dynamic provider configuration in case user updated in MainActivity
         checkAndApplySettingsChange()
@@ -537,11 +794,13 @@ open class VoiceInputMethodService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        hideModelPicker()
         cancelDictationSession()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        hideModelPicker()
         cancelDictationSession()
     }
 
@@ -893,6 +1152,7 @@ open class VoiceInputMethodService : InputMethodService() {
 
     private fun startTimer() {
         stopTimer()
+        dropDownIconView?.visibility = View.GONE
         sessionDurationSeconds = 0L
         timerTextView?.text = "%02d:%02d".format(0, 0)
         timerTextView?.visibility = View.VISIBLE
@@ -909,6 +1169,7 @@ open class VoiceInputMethodService : InputMethodService() {
         timerJob?.cancel()
         timerJob = null
         timerTextView?.visibility = View.GONE
+        dropDownIconView?.visibility = View.VISIBLE
     }
 
     private fun updateMicButtonStyle(isSessionActive: Boolean) {
@@ -978,8 +1239,9 @@ open class VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    internal fun openSettingsActivity() {
+    open fun openSettingsActivity() {
         try {
+            requestHideSelf(0)
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
