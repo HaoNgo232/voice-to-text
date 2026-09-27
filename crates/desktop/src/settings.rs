@@ -14,6 +14,15 @@ pub struct DesktopSettings {
     pub hotkey: String,
     /// Dictation activation mode.
     pub activation_mode: ActivationMode,
+    /// Active STT provider (e.g. "groq" or "gemini"). Defaults to None (treated as "groq").
+    #[serde(default)]
+    pub stt_provider: Option<String>,
+    /// Masked or active Google Gemini API Key.
+    #[serde(default)]
+    pub gemini_api_key: Option<String>,
+    /// Selected Gemini model (e.g. "gemini-3.8-flash" or "gemini-3.5-flash-lite").
+    #[serde(default)]
+    pub gemini_model: Option<String>,
 }
 
 impl Default for DesktopSettings {
@@ -22,6 +31,9 @@ impl Default for DesktopSettings {
             groq_api_key: None,
             hotkey: "ctrl+space".to_string(),
             activation_mode: ActivationMode::AutoHybrid,
+            stt_provider: None,
+            gemini_api_key: None,
+            gemini_model: None,
         }
     }
 }
@@ -119,11 +131,59 @@ mod tests {
             groq_api_key: Some("gsk_test123".to_string()),
             hotkey: "ctrl+shift+d".to_string(),
             activation_mode: ActivationMode::PushToTalk,
+            stt_provider: Some("gemini".to_string()),
+            gemini_api_key: Some("AIzaSy_fake_test_key".to_string()),
+            gemini_model: Some("gemini-3.5-flash-lite".to_string()),
         };
         store.update(updated.clone()).expect("update settings");
 
         // Reload store
         let reloaded = SettingsStore::new(&settings_file);
         assert_eq!(reloaded.get(), &updated);
+    }
+
+    #[test]
+    fn test_settings_backwards_compatibility_with_legacy_json() {
+        // Legacy settings JSON without stt_provider, gemini_api_key, or gemini_model
+        let legacy_json = r#"{
+            "groq_api_key": "gsk_legacy_key_123",
+            "hotkey": "ctrl+space",
+            "activation_mode": "auto_hybrid"
+        }"#;
+
+        let parsed: DesktopSettings =
+            serde_json::from_str(legacy_json).expect("deserialize legacy settings");
+        assert_eq!(parsed.groq_api_key, Some("gsk_legacy_key_123".to_string()));
+        assert_eq!(parsed.hotkey, "ctrl+space");
+        assert_eq!(parsed.activation_mode, ActivationMode::AutoHybrid);
+        assert_eq!(parsed.stt_provider, None);
+        assert_eq!(parsed.gemini_api_key, None);
+        assert_eq!(parsed.gemini_model, None);
+    }
+
+    #[test]
+    fn test_settings_forward_compatibility_and_serialization() {
+        let settings = DesktopSettings {
+            groq_api_key: Some("gsk_valid_key".to_string()),
+            hotkey: "ctrl+shift+space".to_string(),
+            activation_mode: ActivationMode::Toggle,
+            stt_provider: Some("gemini".to_string()),
+            gemini_api_key: Some("AIzaSy_gemini_test_key".to_string()),
+            gemini_model: Some("gemini-3.8-flash".to_string()),
+        };
+
+        let json = serde_json::to_string_pretty(&settings).expect("serialize settings");
+        let deserialized: DesktopSettings =
+            serde_json::from_str(&json).expect("deserialize settings");
+        assert_eq!(deserialized, settings);
+        assert_eq!(deserialized.stt_provider.as_deref(), Some("gemini"));
+        assert_eq!(
+            deserialized.gemini_api_key.as_deref(),
+            Some("AIzaSy_gemini_test_key")
+        );
+        assert_eq!(
+            deserialized.gemini_model.as_deref(),
+            Some("gemini-3.8-flash")
+        );
     }
 }

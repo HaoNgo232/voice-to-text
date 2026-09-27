@@ -25,32 +25,73 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use voice_to_text_core::audio::CpalAudioSource;
 use voice_to_text_core::engine::DictationEngine;
 use voice_to_text_core::injector::DesktopClipboardInjector;
-use voice_to_text_core::recognizer::{GroqConfig, GroqWhisperAdapter};
+use voice_to_text_core::recognizer::{
+    GeminiConfig, GeminiFlashAdapter, GroqConfig, GroqWhisperAdapter, SpeechRecognizer,
+};
+
+/// Constructs a speech recognizer adapter configured according to the active STT provider and API keys.
+pub fn build_recognizer_from_settings(settings: &DesktopSettings) -> Arc<dyn SpeechRecognizer> {
+    let is_gemini = settings
+        .stt_provider
+        .as_deref()
+        .map(|p| p.trim().eq_ignore_ascii_case("gemini"))
+        .unwrap_or(false);
+
+    if is_gemini {
+        let api_key = settings
+            .gemini_api_key
+            .clone()
+            .or_else(|| std::env::var("GEMINI_API_KEY").ok());
+
+        match api_key {
+            Some(key) if !key.trim().is_empty() => {
+                info!("Gemini API key found in configuration; using GeminiFlashAdapter");
+                let mut config = GeminiConfig::new(key.trim());
+                if let Some(ref model) = settings.gemini_model {
+                    let m = model.trim();
+                    if !m.is_empty() {
+                        config = config.with_model(m);
+                    }
+                }
+                Arc::new(GeminiFlashAdapter::new(config))
+            }
+            _ => {
+                tracing::warn!("GEMINI_API_KEY not found; using placeholder FakeSpeechRecognizer");
+                Arc::new(
+                    voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
+                        "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt qua Gemini.",
+                    ),
+                )
+            }
+        }
+    } else {
+        let api_key = settings
+            .groq_api_key
+            .clone()
+            .or_else(|| std::env::var("GROQ_API_KEY").ok());
+
+        match api_key {
+            Some(key) if !key.trim().is_empty() => {
+                info!("Groq API key found in configuration; using GroqWhisperAdapter");
+                Arc::new(GroqWhisperAdapter::new(GroqConfig::new(key.trim())))
+            }
+            _ => {
+                tracing::warn!("GROQ_API_KEY not found; using placeholder FakeSpeechRecognizer");
+                Arc::new(
+                    voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
+                        "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt.",
+                    ),
+                )
+            }
+        }
+    }
+}
 
 pub fn build_production_engine(
     settings_store: &SettingsStore,
 ) -> Result<DictationEngine, Box<dyn std::error::Error>> {
     let audio_source = Box::new(CpalAudioSource::new());
-    let api_key = settings_store
-        .get()
-        .groq_api_key
-        .clone()
-        .or_else(|| std::env::var("GROQ_API_KEY").ok());
-
-    let recognizer: Arc<dyn voice_to_text_core::recognizer::SpeechRecognizer> = match api_key {
-        Some(key) if !key.trim().is_empty() => {
-            info!("Groq API key found in configuration; using GroqWhisperAdapter");
-            Arc::new(GroqWhisperAdapter::new(GroqConfig::new(key)))
-        }
-        _ => {
-            tracing::warn!("GROQ_API_KEY not found; using placeholder FakeSpeechRecognizer");
-            Arc::new(
-                voice_to_text_core::recognizer::FakeSpeechRecognizer::with_canned_text(
-                    "Xin chào, đây là bản thử nghiệm nhập liệu tiếng Việt.",
-                ),
-            )
-        }
-    };
+    let recognizer = build_recognizer_from_settings(settings_store.get());
     let injector = Arc::new(DesktopClipboardInjector::new()?);
 
     let engine = DictationEngine::new(audio_source, recognizer).with_injector(injector);
@@ -225,4 +266,113 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running voice-to-text desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+    use voice_to_text_core::audio::AudioBuffer;
+    use voice_to_text_core::error::RecognizerError;
+
+    #[tokio::test]
+    async fn test_build_recognizer_gemini_with_key() {
+        let settings = DesktopSettings {
+            stt_provider: Some("gemini".to_string()),
+            gemini_api_key: Some("AIzaSy_test_key_123".to_string()),
+            gemini_model: Some("gemini-3.5-flash-lite".to_string()),
+            ..Default::default()
+        };
+
+        let recognizer = build_recognizer_from_settings(&settings);
+        // An empty AudioBuffer passed to GeminiFlashAdapter returns SerializationError("Audio buffer is empty")
+        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
+        let res = recognizer.transcribe(&empty_buf).await;
+        assert!(
+            matches!(res, Err(RecognizerError::SerializationError(ref msg)) if msg.contains("empty")),
+            "Expected SerializationError for empty buffer on GeminiFlashAdapter, got {res:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_build_recognizer_gemini_without_key_falls_back_to_fake() {
+        // Temporarily clear GEMINI_API_KEY env if present to ensure clean fallback test
+        let prev_env = std::env::var("GEMINI_API_KEY").ok();
+        std::env::remove_var("GEMINI_API_KEY");
+
+        let settings = DesktopSettings {
+            stt_provider: Some("gemini".to_string()),
+            gemini_api_key: None,
+            ..Default::default()
+        };
+
+        let recognizer = build_recognizer_from_settings(&settings);
+        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
+        let res = recognizer.transcribe(&empty_buf).await;
+        assert!(res.is_ok());
+        assert!(res.unwrap().contains("Gemini"));
+
+        if let Some(val) = prev_env {
+            std::env::set_var("GEMINI_API_KEY", val);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_build_recognizer_groq_with_key() {
+        let settings = DesktopSettings {
+            stt_provider: Some("groq".to_string()),
+            groq_api_key: Some("gsk_test_key_456".to_string()),
+            ..Default::default()
+        };
+
+        let recognizer = build_recognizer_from_settings(&settings);
+        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
+        let res = recognizer.transcribe(&empty_buf).await;
+        assert!(
+            matches!(res, Err(RecognizerError::SerializationError(ref msg)) if msg.contains("empty")),
+            "Expected SerializationError for empty buffer on GroqWhisperAdapter, got {res:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_build_recognizer_default_without_key_falls_back_to_fake() {
+        let prev_env = std::env::var("GROQ_API_KEY").ok();
+        std::env::remove_var("GROQ_API_KEY");
+
+        let settings = DesktopSettings {
+            stt_provider: None,
+            groq_api_key: None,
+            ..Default::default()
+        };
+
+        let recognizer = build_recognizer_from_settings(&settings);
+        let empty_buf = AudioBuffer::new(16000, 1, vec![]);
+        let res = recognizer.transcribe(&empty_buf).await;
+        assert!(res.is_ok());
+        let text = res.unwrap();
+        assert!(text.contains("tiếng Việt"));
+        assert!(!text.contains("Gemini"));
+
+        if let Some(val) = prev_env {
+            std::env::set_var("GROQ_API_KEY", val);
+        }
+    }
+
+    #[test]
+    fn test_build_production_engine_with_gemini_settings() {
+        let dir = tempdir().expect("tempdir");
+        let settings_file = dir.path().join("settings.json");
+
+        let mut store = SettingsStore::new(&settings_file);
+        let settings = DesktopSettings {
+            stt_provider: Some("gemini".to_string()),
+            gemini_api_key: Some("AIzaSy_fake_prod_key".to_string()),
+            gemini_model: Some("gemini-3.8-flash".to_string()),
+            ..Default::default()
+        };
+        store.update(settings).expect("save settings");
+
+        let engine_res = build_production_engine(&store);
+        assert!(engine_res.is_ok(), "Engine build must succeed");
+    }
 }

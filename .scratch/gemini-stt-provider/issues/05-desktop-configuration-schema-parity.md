@@ -5,10 +5,10 @@ Ensure the desktop daemon and configuration schema in `crates/desktop` support m
 
 **Blocked by:** 01: Core Gemini Speech Recognition Engine & Connection Test
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `DesktopSettings` in `crates/desktop/src/settings.rs` updated with optional `gemini_api_key`, `stt_provider`, and `gemini_model`
-- [ ] Serialization and deserialization maintain backwards compatibility with existing `settings.json` files
-- [ ] `build_production_engine` in `crates/desktop/src/lib.rs` constructs `GeminiFlashAdapter` if `stt_provider == "gemini"` and API key is present
-- [ ] Existing desktop unit tests, IPC tests, and integration tests pass cleanly (`cargo test -p voice-to-text-desktop`)
-- [ ] Whole workspace lint and formatting checks pass with 0 warnings (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`)
+- [x] `DesktopSettings` in `crates/desktop/src/settings.rs` updated with optional `gemini_api_key`, `stt_provider`, and `gemini_model`
+- [x] Serialization and deserialization maintain backwards compatibility with existing `settings.json` files
+- [x] `build_production_engine` in `crates/desktop/src/lib.rs` constructs `GeminiFlashAdapter` if `stt_provider == "gemini"` and API key is present
+- [x] Existing desktop unit tests, IPC tests, and integration tests pass cleanly (`cargo test -p voice-to-text-desktop`)
+- [x] Whole workspace lint and formatting checks pass with 0 warnings (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`)
