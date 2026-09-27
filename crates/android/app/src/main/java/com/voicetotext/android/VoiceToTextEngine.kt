@@ -12,6 +12,10 @@ import java.io.File
  */
 interface NativeBridgeDelegate {
     fun initEngine(apiKey: String, cacheDir: String): Boolean = VoiceToTextBridge.initEngine(apiKey, cacheDir)
+    fun initEngineWithProvider(provider: String, apiKey: String, model: String?, cacheDir: String): Boolean =
+        VoiceToTextBridge.initEngineWithProvider(provider, apiKey, model, cacheDir)
+    fun testConnection(provider: String, apiKey: String): Boolean =
+        VoiceToTextBridge.testConnection(provider, apiKey)
     fun startListening(): Boolean = VoiceToTextBridge.startListening()
     fun writeAudioChunk(pcmBytes: ByteArray): Boolean = VoiceToTextBridge.writeAudioChunk(pcmBytes)
     fun stopAndTranscribe(): String? = VoiceToTextBridge.stopAndTranscribe()
@@ -39,20 +43,49 @@ class VoiceToTextEngine(
     private var isInitialized: Boolean = false
 
     /**
-     * Initializes the Rust core engine with the provided API key and storage directory.
+     * Initializes the Rust core engine with the provided API key, storage directory,
+     * provider choice ("groq" or "gemini"), and optional model name.
      */
-    suspend fun initialize(apiKey: String, cacheDir: File): Result<Unit> = withContext(ioDispatcher) {
+    suspend fun initialize(
+        apiKey: String,
+        cacheDir: File,
+        provider: String = "groq",
+        model: String? = null
+    ): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
             if (!cacheDir.exists()) {
                 cacheDir.mkdirs()
             }
-            val ok = bridge.initEngine(apiKey, cacheDir.absolutePath)
+            val ok = bridge.initEngineWithProvider(provider, apiKey, model, cacheDir.absolutePath)
             if (!ok) {
                 error("Không thể khởi tạo native engine")
             }
             isInitialized = true
         }
     }
+
+    /**
+     * Verifies API credentials and connectivity for the specified provider ("groq" or "gemini").
+     */
+    suspend fun testConnection(provider: String, apiKey: String): Result<Boolean> = withContext(ioDispatcher) {
+        runCatching {
+            val ok = bridge.testConnection(provider, apiKey)
+            if (!ok) {
+                error("Kiểm tra kết nối thất bại")
+            }
+            true
+        }
+    }
+
+    /**
+     * Helper to verify Groq API key connectivity.
+     */
+    suspend fun testGroqConnection(apiKey: String): Result<Boolean> = testConnection("groq", apiKey)
+
+    /**
+     * Helper to verify Gemini API key connectivity.
+     */
+    suspend fun testGeminiConnection(apiKey: String): Result<Boolean> = testConnection("gemini", apiKey)
 
     /**
      * Starts listening and capturing microphone audio.

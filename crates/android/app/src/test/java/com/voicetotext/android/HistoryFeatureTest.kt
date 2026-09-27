@@ -67,6 +67,11 @@ class HistoryFeatureTest {
             return true
         }
 
+        override fun initEngineWithProvider(provider: String, apiKey: String, model: String?, cacheDir: String): Boolean {
+            initialized = true
+            return true
+        }
+
         override fun getHistoryJson(): String = mockHistoryPayload
 
         override fun retrySession(sessionId: String): String? {

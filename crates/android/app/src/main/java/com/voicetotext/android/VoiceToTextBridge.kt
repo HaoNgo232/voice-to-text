@@ -48,6 +48,46 @@ object VoiceToTextBridge {
     external fun initEngine(apiKey: String, cacheDir: String): Boolean
 
     /**
+     * Initializes the Rust DictationEngine with specified STT provider and optional model.
+     *
+     * @param provider "groq" or "gemini".
+     * @param apiKey API key for the chosen provider.
+     * @param model Model identifier (e.g. "gemini-3.8-flash" or "gemini-3.5-flash-lite"), or null for default.
+     * @param cacheDir Absolute path to the local disk buffer directory.
+     * @return true if successfully initialized.
+     */
+    @JvmStatic
+    external fun initEngineWithProvider(
+        provider: String,
+        apiKey: String,
+        model: String?,
+        cacheDir: String
+    ): Boolean
+
+    /**
+     * Verifies API credentials and connectivity for the specified provider ("groq" or "gemini")
+     * without starting an audio recording session.
+     *
+     * @param provider "groq" or "gemini".
+     * @param apiKey API key to verify.
+     * @return true if valid and reachable; throws IllegalStateException on failure.
+     */
+    @JvmStatic
+    external fun testConnection(provider: String, apiKey: String): Boolean
+
+    /**
+     * Helper to verify Groq API key connectivity.
+     */
+    @JvmStatic
+    fun testGroqConnection(apiKey: String): Boolean = testConnection("groq", apiKey)
+
+    /**
+     * Helper to verify Gemini API key connectivity.
+     */
+    @JvmStatic
+    fun testGeminiConnection(apiKey: String): Boolean = testConnection("gemini", apiKey)
+
+    /**
      * Starts listening and preparing the audio stream buffer.
      * @return true if listening started successfully.
      */

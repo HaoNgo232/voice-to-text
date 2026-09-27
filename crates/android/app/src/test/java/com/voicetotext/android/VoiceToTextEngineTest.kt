@@ -36,9 +36,39 @@ class VoiceToTextEngineTest {
         var retriedSessionId: String? = null
         var deletedSessionId: String? = null
         var historyCleared = false
+        var lastProvider: String = "groq"
+        var lastModel: String? = null
+        var lastApiKey: String? = null
+        var shouldFailTestConnection: Boolean = false
 
         override fun initEngine(apiKey: String, cacheDir: String): Boolean {
             initialized = true
+            lastProvider = "groq"
+            lastApiKey = apiKey
+            return true
+        }
+
+        override fun initEngineWithProvider(provider: String, apiKey: String, model: String?, cacheDir: String): Boolean {
+            if (provider != "groq" && provider != "gemini") {
+                throw IllegalStateException("Unsupported STT provider: '$provider'")
+            }
+            initialized = true
+            lastProvider = provider
+            lastApiKey = apiKey
+            lastModel = model
+            return true
+        }
+
+        override fun testConnection(provider: String, apiKey: String): Boolean {
+            if (apiKey.isBlank()) {
+                throw IllegalStateException("API key is missing or empty")
+            }
+            if (provider != "groq" && provider != "gemini") {
+                throw IllegalStateException("Unsupported STT provider: '$provider'")
+            }
+            if (shouldFailTestConnection) {
+                throw IllegalStateException("Lỗi xác thực khóa API hoặc kết nối mạng")
+            }
             return true
         }
 
@@ -246,6 +276,55 @@ class VoiceToTextEngineTest {
         assertTrue(clearResult.isSuccess)
         assertEquals(true, clearResult.getOrNull())
         assertTrue(mockBridge.historyCleared)
+    }
+
+    @Test
+    fun testInitializationWithGeminiProviderAndModel() = runTest(testDispatcher) {
+        val result = engine.initialize(
+            apiKey = "gemini_secret_key",
+            cacheDir = tempDir,
+            provider = "gemini",
+            model = "gemini-3.5-flash-lite"
+        )
+        assertTrue(result.isSuccess)
+        assertTrue(mockBridge.initialized)
+        assertEquals("gemini", mockBridge.lastProvider)
+        assertEquals("gemini_secret_key", mockBridge.lastApiKey)
+        assertEquals("gemini-3.5-flash-lite", mockBridge.lastModel)
+    }
+
+    @Test
+    fun testInitializationWithUnsupportedProviderFails() = runTest(testDispatcher) {
+        val result = engine.initialize(
+            apiKey = "key",
+            cacheDir = tempDir,
+            provider = "unsupported_provider"
+        )
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message?.contains("Unsupported STT provider") == true)
+    }
+
+    @Test
+    fun testConnectionSuccessForGroqAndGemini() = runTest(testDispatcher) {
+        val groqRes = engine.testGroqConnection("groq_key")
+        assertTrue(groqRes.isSuccess)
+        assertTrue(groqRes.getOrThrow())
+
+        val geminiRes = engine.testGeminiConnection("gemini_key")
+        assertTrue(geminiRes.isSuccess)
+        assertTrue(geminiRes.getOrThrow())
+    }
+
+    @Test
+    fun testConnectionFailureReporting() = runTest(testDispatcher) {
+        val emptyRes = engine.testConnection("groq", "   ")
+        assertTrue(emptyRes.isFailure)
+        assertTrue(emptyRes.exceptionOrNull()?.message?.contains("API key is missing or empty") == true)
+
+        mockBridge.shouldFailTestConnection = true
+        val failedRes = engine.testConnection("gemini", "invalid_key")
+        assertTrue(failedRes.isFailure)
+        assertTrue(failedRes.exceptionOrNull()?.message?.contains("Lỗi xác thực") == true)
     }
 }
 

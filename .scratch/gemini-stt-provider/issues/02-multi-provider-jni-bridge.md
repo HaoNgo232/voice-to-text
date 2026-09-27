@@ -5,12 +5,12 @@ Expose multi-provider STT initialization and native connection testing across th
 
 **Blocked by:** 01: Core Gemini Speech Recognition Engine & Connection Test
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `AndroidBridgeCore::init_engine` extended or updated to accept provider choice (`groq` or `gemini`) and optional model name
-- [ ] Factory logic initializes `GroqWhisperAdapter` when provider is `"groq"` and `GeminiFlashAdapter` when provider is `"gemini"`
-- [ ] JNI export `Java_com_voicetotext_android_VoiceToTextBridge_initEngineWithProvider` (or backward-compatible extension) implemented
-- [ ] JNI export `Java_com_voicetotext_android_VoiceToTextBridge_testConnection` exposed for verifying API keys asynchronously
-- [ ] Pre-warm routine in `start_listening` resolves DNS for the active provider host (`api.groq.com` or `generativelanguage.googleapis.com`)
-- [ ] Kotlin `VoiceToTextBridge` and `VoiceToTextEngine` updated with matching native signatures
-- [ ] Rust bridge unit tests verify initialization and error handling for both Groq and Gemini configurations
+- [x] `AndroidBridgeCore::init_engine` extended or updated to accept provider choice (`groq` or `gemini`) and optional model name
+- [x] Factory logic initializes `GroqWhisperAdapter` when provider is `"groq"` and `GeminiFlashAdapter` when provider is `"gemini"`
+- [x] JNI export `Java_com_voicetotext_android_VoiceToTextBridge_initEngineWithProvider` (or backward-compatible extension) implemented
+- [x] JNI export `Java_com_voicetotext_android_VoiceToTextBridge_testConnection` exposed for verifying API keys asynchronously
+- [x] Pre-warm routine in `start_listening` resolves DNS for the active provider host (`api.groq.com` or `generativelanguage.googleapis.com`)
+- [x] Kotlin `VoiceToTextBridge` and `VoiceToTextEngine` updated with matching native signatures
+- [x] Rust bridge unit tests verify initialization and error handling for both Groq and Gemini configurations

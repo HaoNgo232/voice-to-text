@@ -9,7 +9,10 @@ use tracing::{error, info};
 use crate::audio::{AudioBuffer, AudioSource, DynamicAudioSource};
 use crate::engine::DictationEngine;
 use crate::error::AudioError;
-use crate::recognizer::{FakeSpeechRecognizer, GroqConfig, GroqWhisperAdapter, SpeechRecognizer};
+use crate::recognizer::{
+    FakeSpeechRecognizer, GeminiConfig, GeminiFlashAdapter, GroqConfig, GroqWhisperAdapter,
+    SpeechRecognizer,
+};
 
 /// In-memory audio source fed by Android's `AudioRecord` streaming PCM samples.
 /// Wraps `DynamicAudioSource` to manage sample buffers and recording state,
@@ -112,6 +115,8 @@ pub struct AndroidBridgeCore {
     engine: Mutex<Option<DictationEngine>>,
     audio_source: AndroidAudioSource,
     runtime: tokio::runtime::Runtime,
+    active_provider: Mutex<String>,
+    active_host: Mutex<String>,
 }
 
 impl Default for AndroidBridgeCore {
@@ -131,6 +136,8 @@ impl AndroidBridgeCore {
             engine: Mutex::new(None),
             audio_source: AndroidAudioSource::new(),
             runtime,
+            active_provider: Mutex::new("groq".to_string()),
+            active_host: Mutex::new("api.groq.com:443".to_string()),
         }
     }
 
@@ -141,13 +148,64 @@ impl AndroidBridgeCore {
         cache_dir: impl AsRef<Path>,
         custom_recognizer: Option<Arc<dyn SpeechRecognizer>>,
     ) -> Result<(), String> {
+        self.init_engine_with_provider("groq", api_key, None, cache_dir, custom_recognizer)
+    }
+
+    /// Initializes the DictationEngine with the requested STT provider ("groq" or "gemini")
+    /// and optional model name (e.g. "gemini-3.8-flash" or "gemini-3.5-flash-lite").
+    pub fn init_engine_with_provider(
+        &self,
+        provider: &str,
+        api_key: &str,
+        model: Option<&str>,
+        cache_dir: impl AsRef<Path>,
+        custom_recognizer: Option<Arc<dyn SpeechRecognizer>>,
+    ) -> Result<(), String> {
+        let prov = if provider.trim().is_empty() {
+            "groq".to_string()
+        } else {
+            provider.trim().to_ascii_lowercase()
+        };
+
+        if prov != "groq" && prov != "gemini" {
+            return Err(format!(
+                "Unsupported STT provider: '{provider}'. Supported providers are 'groq' and 'gemini'."
+            ));
+        }
+
         let recognizer: Arc<dyn SpeechRecognizer> = if let Some(rec) = custom_recognizer {
             rec
         } else if api_key.is_empty() || api_key == "mock" || api_key == "test" {
             Arc::new(FakeSpeechRecognizer::with_canned_text("Xin chào Việt Nam!"))
         } else {
-            let config = GroqConfig::new(api_key);
-            Arc::new(GroqWhisperAdapter::new(config))
+            match prov.as_str() {
+                "groq" => {
+                    let mut config = GroqConfig::new(api_key);
+                    if let Some(m) = model {
+                        let m_trimmed = m.trim();
+                        if !m_trimmed.is_empty() {
+                            config = config.with_model(m_trimmed);
+                        }
+                    }
+                    Arc::new(GroqWhisperAdapter::new(config))
+                }
+                "gemini" => {
+                    let mut config = GeminiConfig::new(api_key);
+                    if let Some(m) = model {
+                        let m_trimmed = m.trim();
+                        if !m_trimmed.is_empty() {
+                            config = config.with_model(m_trimmed);
+                        }
+                    }
+                    Arc::new(GeminiFlashAdapter::new(config))
+                }
+                _ => unreachable!(),
+            }
+        };
+
+        let host = match prov.as_str() {
+            "gemini" => "generativelanguage.googleapis.com:443".to_string(),
+            _ => "api.groq.com:443".to_string(),
         };
 
         let source = Box::new(self.audio_source.clone());
@@ -156,7 +214,10 @@ impl AndroidBridgeCore {
 
         let mut lock = self.engine.lock().unwrap();
         *lock = Some(engine);
-        info!("Android DictationEngine successfully initialized");
+        *self.active_provider.lock().unwrap() = prov.clone();
+        *self.active_host.lock().unwrap() = host;
+
+        info!("Android DictationEngine successfully initialized with provider '{prov}'");
         Ok(())
     }
 
@@ -169,9 +230,10 @@ impl AndroidBridgeCore {
 
         crate::android::log_info("VoiceToTextBridge", "start_listening called");
 
-        // Non-blocking network pre-warm: pre-resolve DNS and wake mobile cellular/Wi-Fi radio from idle
-        self.runtime.spawn(async {
-            let _ = tokio::net::lookup_host("api.groq.com:443").await;
+        // Non-blocking network pre-warm: pre-resolve DNS for active provider and wake mobile radio
+        let host = self.active_host.lock().unwrap().clone();
+        self.runtime.spawn(async move {
+            let _ = tokio::net::lookup_host(&host).await;
         });
 
         engine
@@ -269,6 +331,8 @@ impl AndroidBridgeCore {
     pub fn destroy_engine(&self) {
         let mut lock = self.engine.lock().unwrap();
         *lock = None;
+        *self.active_provider.lock().unwrap() = "groq".to_string();
+        *self.active_host.lock().unwrap() = "api.groq.com:443".to_string();
         self.audio_source.clear();
     }
 
@@ -344,6 +408,57 @@ impl AndroidBridgeCore {
     pub fn audio_source(&self) -> &AndroidAudioSource {
         &self.audio_source
     }
+
+    /// Returns the currently active STT provider ("groq" or "gemini").
+    pub fn active_provider(&self) -> String {
+        self.active_provider.lock().unwrap().clone()
+    }
+
+    /// Returns the currently configured host for pre-warm DNS lookup.
+    pub fn active_host(&self) -> String {
+        self.active_host.lock().unwrap().clone()
+    }
+
+    /// Verifies API connectivity and credentials asynchronously for the specified STT provider.
+    pub fn test_connection(&self, provider: &str, api_key: &str) -> Result<bool, String> {
+        let trimmed_key = api_key.trim();
+        if trimmed_key.is_empty() {
+            return Err("API key is missing or empty".to_string());
+        }
+
+        let prov = if provider.trim().is_empty() {
+            "groq".to_string()
+        } else {
+            provider.trim().to_ascii_lowercase()
+        };
+
+        if trimmed_key == "mock"
+            || trimmed_key == "test"
+            || trimmed_key == "mock_valid_key"
+            || trimmed_key == "test_valid_key"
+        {
+            return match prov.as_str() {
+                "groq" | "gemini" => Ok(true),
+                other => Err(format!(
+                    "Unsupported STT provider: '{other}'. Supported providers are 'groq' and 'gemini'."
+                )),
+            };
+        }
+
+        match prov.as_str() {
+            "groq" => self
+                .runtime
+                .block_on(async { GroqWhisperAdapter::test_connection(trimmed_key).await })
+                .map_err(|e| format!("Groq connection test failed: {e}")),
+            "gemini" => self
+                .runtime
+                .block_on(async { GeminiFlashAdapter::test_connection(trimmed_key).await })
+                .map_err(|e| format!("Gemini connection test failed: {e}")),
+            other => Err(format!(
+                "Unsupported STT provider: '{other}'. Supported providers are 'groq' and 'gemini'."
+            )),
+        }
+    }
 }
 
 /// Global singleton instance of the bridge.
@@ -384,6 +499,113 @@ pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_initEngine
         Ok(_) => JNI_TRUE,
         Err(e) => {
             error!("initEngine failed: {e}");
+            let _ = env.throw_new("java/lang/IllegalStateException", e);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_initEngineWithProvider(
+    mut env: JNIEnv,
+    _class: JClass,
+    provider: JString,
+    api_key: JString,
+    model: JString,
+    cache_dir: JString,
+) -> jboolean {
+    let provider_str: String = match env.get_string(&provider) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading provider: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    let api_key_str: String = match env.get_string(&api_key) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading api_key: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    let model_opt: Option<String> = if model.is_null() {
+        None
+    } else {
+        match env.get_string(&model) {
+            Ok(s) => {
+                let str_val: String = s.into();
+                if str_val.trim().is_empty() {
+                    None
+                } else {
+                    Some(str_val)
+                }
+            }
+            Err(e) => {
+                error!("JNI error reading model: {e}");
+                return JNI_FALSE;
+            }
+        }
+    };
+
+    let cache_dir_str: String = match env.get_string(&cache_dir) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading cache_dir: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    match global_bridge().init_engine_with_provider(
+        &provider_str,
+        &api_key_str,
+        model_opt.as_deref(),
+        PathBuf::from(cache_dir_str),
+        None,
+    ) {
+        Ok(_) => JNI_TRUE,
+        Err(e) => {
+            error!("initEngineWithProvider failed: {e}");
+            let _ = env.throw_new("java/lang/IllegalStateException", e);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voicetotext_android_VoiceToTextBridge_testConnection(
+    mut env: JNIEnv,
+    _class: JClass,
+    provider: JString,
+    api_key: JString,
+) -> jboolean {
+    let provider_str: String = match env.get_string(&provider) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading provider: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    let api_key_str: String = match env.get_string(&api_key) {
+        Ok(s) => s.into(),
+        Err(e) => {
+            error!("JNI error reading api_key: {e}");
+            return JNI_FALSE;
+        }
+    };
+
+    match global_bridge().test_connection(&provider_str, &api_key_str) {
+        Ok(valid) => {
+            if valid {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
+        Err(e) => {
+            error!("testConnection failed: {e}");
             let _ = env.throw_new("java/lang/IllegalStateException", e);
             JNI_FALSE
         }
@@ -809,5 +1031,111 @@ mod tests {
             retry_err.contains("Audio encoding error: Simulated Opus encoding failure"),
             "Retry error must also report Audio encoding error: {retry_err}"
         );
+    }
+
+    #[test]
+    fn test_bridge_core_init_with_groq_and_gemini_providers() {
+        let temp_dir = tempdir().expect("tempdir");
+        let bridge = AndroidBridgeCore::new();
+
+        // 1. Initialize with Groq
+        bridge
+            .init_engine_with_provider("groq", "test_key", None, temp_dir.path(), None)
+            .expect("init groq engine");
+        assert_eq!(bridge.active_provider(), "groq");
+        assert_eq!(bridge.active_host(), "api.groq.com:443");
+
+        // 2. Switch/Re-initialize with Gemini and specific model
+        bridge
+            .init_engine_with_provider(
+                "gemini",
+                "test_key",
+                Some("gemini-3.5-flash-lite"),
+                temp_dir.path(),
+                None,
+            )
+            .expect("init gemini engine");
+        assert_eq!(bridge.active_provider(), "gemini");
+        assert_eq!(
+            bridge.active_host(),
+            "generativelanguage.googleapis.com:443"
+        );
+
+        // 3. Re-initialize with case-insensitive / trimmed provider name
+        bridge
+            .init_engine_with_provider("  GEMINI  ", "test_key", None, temp_dir.path(), None)
+            .expect("init gemini uppercase engine");
+        assert_eq!(bridge.active_provider(), "gemini");
+
+        // 4. Unsupported provider returns error
+        let err = bridge
+            .init_engine_with_provider("deepgram", "test_key", None, temp_dir.path(), None)
+            .unwrap_err();
+        assert!(err.contains("Unsupported STT provider: 'deepgram'"));
+
+        // 5. Destroy engine resets active provider and host to defaults
+        bridge.destroy_engine();
+        assert_eq!(bridge.active_provider(), "groq");
+        assert_eq!(bridge.active_host(), "api.groq.com:443");
+    }
+
+    #[test]
+    fn test_bridge_core_test_connection_scenarios() {
+        let bridge = AndroidBridgeCore::new();
+
+        // 1. Mock/Test keys succeed without network access
+        assert!(bridge.test_connection("groq", "test").is_ok());
+        assert!(bridge.test_connection("groq", "test_valid_key").is_ok());
+        assert!(bridge.test_connection("gemini", "mock").is_ok());
+        assert!(bridge.test_connection("gemini", "mock_valid_key").is_ok());
+
+        // 2. Empty keys fail fast
+        let err_empty_groq = bridge.test_connection("groq", "   ").unwrap_err();
+        assert!(err_empty_groq.contains("API key is missing or empty"));
+        let err_empty_gemini = bridge.test_connection("gemini", "").unwrap_err();
+        assert!(err_empty_gemini.contains("API key is missing or empty"));
+
+        // 3. Unsupported provider returns descriptive error
+        let err_unsupported = bridge.test_connection("openai", "test_key").unwrap_err();
+        assert!(err_unsupported.contains("Unsupported STT provider: 'openai'"));
+    }
+
+    #[test]
+    fn test_bridge_core_gemini_lifecycle_and_zero_respeaking() {
+        let temp_dir = tempdir().expect("tempdir");
+        let bridge = AndroidBridgeCore::new();
+
+        let canned_text = "Thử nghiệm Gemini STT qua Android JNI Bridge.";
+        let fake_rec = Arc::new(FakeSpeechRecognizer::with_canned_text(canned_text));
+
+        bridge
+            .init_engine_with_provider(
+                "gemini",
+                "test_key",
+                Some("gemini-3.8-flash"),
+                temp_dir.path(),
+                Some(fake_rec),
+            )
+            .expect("init gemini engine");
+
+        assert_eq!(bridge.active_provider(), "gemini");
+        assert_eq!(
+            bridge.active_host(),
+            "generativelanguage.googleapis.com:443"
+        );
+
+        bridge.start_listening().expect("start listening");
+        assert!(bridge.is_listening());
+
+        bridge.write_audio_samples(&[20i16; 16000]);
+
+        let transcript = bridge.stop_and_transcribe().expect("transcription");
+        assert_eq!(transcript, canned_text);
+        assert!(!bridge.is_listening());
+
+        let retried = bridge.retry_last().expect("retry last");
+        assert_eq!(retried, canned_text);
+
+        bridge.destroy_engine();
     }
 }
