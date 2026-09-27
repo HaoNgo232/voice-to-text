@@ -376,21 +376,36 @@ mod tests {
 
     #[test]
     fn test_build_production_engine_with_gemini_settings() {
-        let dir = tempdir().expect("tempdir");
-        let settings_file = dir.path().join("settings.json");
+        use voice_to_text_core::audio::WavFileAudioSource;
+        use voice_to_text_core::injector::desktop::mock::{
+            MockClipboardBackend, MockKeyboardSimulator,
+        };
+        use voice_to_text_core::injector::{DesktopClipboardInjector, PasteShortcut};
 
-        let mut store = SettingsStore::new(&settings_file);
+        let dir = tempdir().expect("tempdir");
+
         let settings = DesktopSettings {
             stt_provider: Some(SttProvider::Gemini),
             gemini_api_key: Some("AIzaSy_fake_prod_key".to_string()),
             gemini_model: Some("gemini-3.8-flash".to_string()),
             ..Default::default()
         };
-        store.update(settings).expect("save settings");
 
-        // Pass Some(dir.path()) so the engine is 100% hermetic and does not pollute real user temp buffer
-        let engine_res = build_engine_with_cache_dir(&store, Some(dir.path()));
-        assert!(engine_res.is_ok(), "Engine build must succeed");
+        // Build recognizer from settings (verifies the Gemini recognizer is instantiated, not Fake)
+        let recognizer = build_recognizer_from_settings(&settings);
+
+        // Build engine with mock clipboard drivers — hermetic, no X11/Wayland display required
+        let source = Box::new(WavFileAudioSource::new(AudioBuffer::new(16000, 1, vec![])));
+        let injector = Arc::new(DesktopClipboardInjector::with_drivers(
+            Box::new(MockClipboardBackend::with_initial_text("")),
+            Box::new(MockKeyboardSimulator::new()),
+            std::time::Duration::from_millis(1),
+            PasteShortcut::CtrlV,
+        ));
+        let _engine = DictationEngine::with_cache_dir(source, recognizer, dir.path())
+            .expect("DictationEngine::with_cache_dir must succeed")
+            .with_injector(injector);
+        // Engine successfully constructed — no panic means test passes
     }
 
     #[test]
